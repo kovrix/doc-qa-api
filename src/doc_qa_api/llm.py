@@ -4,10 +4,13 @@ The SDK already retries retryable failures (max_retries=2), so there is no retry
 Typed SDK exceptions are translated into our own LLMError hierarchy.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any
 
 import anthropic
+from pydantic import BaseModel, ValidationError
 
 from doc_qa_api.config import Settings, get_settings
 
@@ -38,6 +41,22 @@ class LLMAPIError(LLMError):
 
 class LLMConnectionError(LLMError):
     """Network failure before a response arrived (includes timeouts)."""
+
+
+class LLMRefusalError(LLMError):
+    """The model declined to answer (stop_reason == "refusal")."""
+
+    def __init__(self, message: str, category: str | None = None) -> None:
+        super().__init__(message)
+        self.category = category
+
+
+class LLMTruncatedError(LLMError):
+    """The answer hit max_tokens, so the structured output is incomplete."""
+
+
+class LLMInvalidOutputError(LLMError):
+    """The model finished normally but its output does not match the schema."""
 
 
 @dataclass(frozen=True)
@@ -79,6 +98,21 @@ def _is_missing_credentials(exc: TypeError) -> bool:
 _NO_CREDENTIALS = "No credentials found: run `ant auth login` or export ANTHROPIC_API_KEY."
 
 
+@contextmanager
+def _translated_errors() -> Generator[None]:
+    """Turn SDK exceptions into LLMError subclasses (one place for every entry point)."""
+    try:
+        yield
+    except anthropic.APIError as exc:
+        raise _translate(exc) from exc
+    except anthropic.CredentialsError as exc:  # profile/federation credentials unusable
+        raise LLMAuthError(str(exc)) from exc
+    except TypeError as exc:
+        if _is_missing_credentials(exc):
+            raise LLMAuthError(_NO_CREDENTIALS) from exc
+        raise
+
+
 def _usage(message: anthropic.types.Message) -> Usage:
     return Usage(message.usage.input_tokens, message.usage.output_tokens)
 
@@ -97,7 +131,7 @@ def complete(
 ) -> LLMResult:
     """One blocking request. Returns the text, token usage and stop reason."""
     settings = settings or get_settings()
-    try:
+    with _translated_errors():
         client = client or anthropic.Anthropic()  # may raise CredentialsError
         message = client.messages.create(
             model=settings.llm_model,
@@ -105,14 +139,6 @@ def complete(
             system=system or anthropic.omit,
             messages=[{"role": "user", "content": prompt}],
         )
-    except anthropic.APIError as exc:
-        raise _translate(exc) from exc
-    except anthropic.CredentialsError as exc:  # profile/federation credentials unusable
-        raise LLMAuthError(str(exc)) from exc
-    except TypeError as exc:
-        if _is_missing_credentials(exc):
-            raise LLMAuthError(_NO_CREDENTIALS) from exc
-        raise
     return LLMResult(_text(message), _usage(message), message.stop_reason)
 
 
@@ -126,7 +152,7 @@ def stream_text(
 ) -> Iterator[str]:
     """Yield text chunks as they arrive. `on_done` receives the final result (with usage)."""
     settings = settings or get_settings()
-    try:
+    with _translated_errors():
         client = client or anthropic.Anthropic()  # may raise CredentialsError
         with client.messages.stream(
             model=settings.llm_model,
@@ -138,11 +164,50 @@ def stream_text(
             if on_done is not None:
                 final = stream.get_final_message()
                 on_done(LLMResult(_text(final), _usage(final), final.stop_reason))
-    except anthropic.APIError as exc:
-        raise _translate(exc) from exc
-    except anthropic.CredentialsError as exc:  # profile/federation credentials unusable
-        raise LLMAuthError(str(exc)) from exc
-    except TypeError as exc:
-        if _is_missing_credentials(exc):
-            raise LLMAuthError(_NO_CREDENTIALS) from exc
-        raise
+
+
+def complete_structured[T: BaseModel](
+    prompt: str,
+    schema: type[T],
+    *,
+    system: str | None = None,
+    client: anthropic.Anthropic | None = None,
+    settings: Settings | None = None,
+) -> T:
+    """One request whose answer is validated against `schema`.
+
+    Not messages.parse(): parse() validates the JSON inside the SDK and raises a bare
+    ValidationError on both truncated and refused output, hiding stop_reason. Here we send the
+    same json_schema output format via create() and check stop_reason before validating, so
+    refusals and truncation get their own errors.
+    """
+    settings = settings or get_settings()
+    with _translated_errors():
+        client = client or anthropic.Anthropic()  # may raise CredentialsError
+        message = client.messages.create(
+            model=settings.llm_model,
+            max_tokens=settings.llm_max_tokens,
+            system=system or anthropic.omit,
+            messages=[{"role": "user", "content": prompt}],
+            output_config={
+                "format": {"type": "json_schema", "schema": _json_schema(schema)},
+            },
+        )
+    if message.stop_reason == "refusal":
+        details = message.stop_details
+        raise LLMRefusalError(
+            (details.explanation if details else None) or "The model refused to answer.",
+            details.category if details else None,
+        )
+    if message.stop_reason == "max_tokens":
+        raise LLMTruncatedError(
+            f"Output cut off at max_tokens={settings.llm_max_tokens}; raise DOC_QA_LLM_MAX_TOKENS."
+        )
+    try:
+        return schema.model_validate_json(_text(message))
+    except ValidationError as exc:
+        raise LLMInvalidOutputError(f"Output does not match {schema.__name__}: {exc}") from exc
+
+
+def _json_schema(schema: type[BaseModel]) -> dict[str, Any]:
+    return anthropic.transform_schema(schema)

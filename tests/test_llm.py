@@ -1,6 +1,7 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import anthropic
@@ -10,11 +11,14 @@ from anthropic.types import Message, TextBlock, ThinkingBlock, Usage
 
 from doc_qa_api import llm
 from doc_qa_api.config import Settings
+from doc_qa_api.schemas import Answer
 
 SETTINGS = Settings(llm_model="test-model", llm_max_tokens=123)
 
 
-def make_message(text: str = "hello", stop_reason: str = "end_turn") -> Message:
+def make_message(
+    text: str = "hello", stop_reason: str = "end_turn", stop_details: Any = None
+) -> Message:
     return Message.model_construct(
         id="msg_1",
         type="message",
@@ -26,6 +30,7 @@ def make_message(text: str = "hello", stop_reason: str = "end_turn") -> Message:
         ],
         stop_reason=stop_reason,
         stop_sequence=None,
+        stop_details=stop_details,
         usage=Usage.model_construct(input_tokens=10, output_tokens=5),
     )
 
@@ -204,3 +209,52 @@ def test_real_client_with_missing_profile_becomes_auth_error(
         llm.complete("q", settings=SETTINGS)
     with pytest.raises(llm.LLMAuthError):
         list(llm.stream_text("q", settings=SETTINGS))
+
+
+ANSWER_JSON = (
+    '{"answer": "Paris", "citations": [{"chunk_id": 2, "quote": "Paris is the capital"}],'
+    ' "found": true}'
+)
+
+
+def test_structured_success_returns_typed_model_and_sends_schema() -> None:
+    fake = FakeMessages(result=make_message(ANSWER_JSON))
+    answer = llm.complete_structured("q", Answer, client=as_client(fake), settings=SETTINGS)
+    assert isinstance(answer, Answer)
+    assert answer.found is True
+    assert answer.citations[0].chunk_id == 2
+    fmt = fake.calls[0]["output_config"]["format"]
+    assert fmt["type"] == "json_schema"
+    assert set(fmt["schema"]["required"]) == {"answer", "citations", "found"}
+
+
+def test_structured_refusal() -> None:
+    details = SimpleNamespace(category="cyber", explanation="Declined.")
+    fake = FakeMessages(result=make_message("", "refusal", stop_details=details))
+    with pytest.raises(llm.LLMRefusalError, match="Declined.") as info:
+        llm.complete_structured("q", Answer, client=as_client(fake), settings=SETTINGS)
+    assert info.value.category == "cyber"
+
+
+def test_structured_refusal_without_details() -> None:
+    fake = FakeMessages(result=make_message("I can't help", "refusal"))
+    with pytest.raises(llm.LLMRefusalError):
+        llm.complete_structured("q", Answer, client=as_client(fake), settings=SETTINGS)
+
+
+def test_structured_truncated() -> None:
+    fake = FakeMessages(result=make_message('{"answer": "Par', "max_tokens"))
+    with pytest.raises(llm.LLMTruncatedError, match="max_tokens=123"):
+        llm.complete_structured("q", Answer, client=as_client(fake), settings=SETTINGS)
+
+
+def test_structured_invalid_output() -> None:
+    fake = FakeMessages(result=make_message('{"answer": "x"}'))  # missing fields
+    with pytest.raises(llm.LLMInvalidOutputError):
+        llm.complete_structured("q", Answer, client=as_client(fake), settings=SETTINGS)
+
+
+def test_structured_api_error_is_translated() -> None:
+    fake = FakeMessages(error=status_error(anthropic.RateLimitError, 429))
+    with pytest.raises(llm.LLMRateLimitError):
+        llm.complete_structured("q", Answer, client=as_client(fake), settings=SETTINGS)
