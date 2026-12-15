@@ -11,3 +11,6 @@ wheels/
 .env
 .pytest_cache/
 .ruff_cache/
+
+# Downloaded sample articles for scratch experiments (third-party text)
+scratch/docs/
