@@ -40,6 +40,10 @@ async def session() -> AsyncIterator[AsyncSession]:
         # graph until VACUUM. They make approximate search miss rows (recall collapses after a
         # few dozen runs), so rebuild the index from live rows first. REINDEX is transactional:
         # the rollback below puts the original index back.
+        # REINDEX needs an exclusive lock on `chunks`: wait for it for a few seconds only, so a
+        # long-running scratch script (they hold a transaction open) fails the tests quickly with
+        # "lock timeout" instead of hanging them.
+        await conn.execute(text("set local lock_timeout = '10s'"))
         await conn.execute(text("reindex index ix_chunks_embedding_hnsw"))
         # Savepoint mode: session.commit() inside a test cannot escape the outer rollback.
         async with AsyncSession(
