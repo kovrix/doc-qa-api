@@ -1,0 +1,47 @@
+from collections.abc import AsyncIterator
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from doc_qa_api.config import get_settings
+from doc_qa_api.db import make_engine
+from doc_qa_api.models import EMBEDDING_DIM
+
+
+def basis(i: int, *, scale: float = 1.0) -> list[float]:
+    """Unit vector e_i (scaled): cosine similarity between different basis vectors is 0."""
+    vec = [0.0] * EMBEDDING_DIM
+    vec[i] = scale
+    return vec
+
+
+@pytest.fixture
+async def session() -> AsyncIterator[AsyncSession]:
+    """A session on the real Postgres whose work is rolled back at the end of the test.
+
+    Skips when the database is unreachable or the schema is missing, so the unit tests
+    still run without docker. Run `docker compose up -d && uv run alembic upgrade head`.
+    """
+    if get_settings().database_url is None:
+        pytest.skip("DOC_QA_DATABASE_URL is not set")
+    engine = make_engine()
+    try:
+        conn = await engine.connect()
+    except OSError as exc:
+        await engine.dispose()
+        pytest.skip(f"database unreachable: {exc}")
+    try:
+        if (await conn.execute(text("select to_regclass('public.chunks')"))).scalar() is None:
+            pytest.skip("schema missing: run `uv run alembic upgrade head`")
+        await conn.rollback()
+        outer = await conn.begin()
+        # Savepoint mode: session.commit() inside a test cannot escape the outer rollback.
+        async with AsyncSession(
+            bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False
+        ) as s:
+            yield s
+        await outer.rollback()
+    finally:
+        await conn.close()
+        await engine.dispose()
