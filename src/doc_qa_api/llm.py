@@ -173,8 +173,12 @@ def complete_structured[T: BaseModel](
     system: str | None = None,
     client: anthropic.Anthropic | None = None,
     settings: Settings | None = None,
+    on_usage: Callable[[Usage], None] | None = None,
 ) -> T:
     """One request whose answer is validated against `schema`.
+
+    `on_usage` receives the token usage as soon as the response arrives, before the stop reason
+    is checked, so refused and truncated (still billed) requests are reported too.
 
     Not messages.parse(): parse() validates the JSON inside the SDK and raises a bare
     ValidationError on both truncated and refused output, hiding stop_reason. Here we send the
@@ -193,6 +197,8 @@ def complete_structured[T: BaseModel](
                 "format": {"type": "json_schema", "schema": _json_schema(schema)},
             },
         )
+    if on_usage is not None:
+        on_usage(_usage(message))
     if message.stop_reason == "refusal":
         details = message.stop_details
         raise LLMRefusalError(

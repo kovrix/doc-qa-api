@@ -258,3 +258,39 @@ def test_structured_api_error_is_translated() -> None:
     fake = FakeMessages(error=status_error(anthropic.RateLimitError, 429))
     with pytest.raises(llm.LLMRateLimitError):
         llm.complete_structured("q", Answer, client=as_client(fake), settings=SETTINGS)
+
+
+def test_structured_reports_usage_for_a_normal_answer() -> None:
+    seen: list[llm.Usage] = []
+    fake = FakeMessages(result=make_message(ANSWER_JSON))
+    llm.complete_structured(
+        "q", Answer, client=as_client(fake), settings=SETTINGS, on_usage=seen.append
+    )
+    assert seen == [llm.Usage(10, 5)]
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "error"),
+    [("max_tokens", llm.LLMTruncatedError), ("refusal", llm.LLMRefusalError)],
+)
+def test_structured_reports_usage_even_when_it_then_raises(
+    stop_reason: str, error: type[llm.LLMError]
+) -> None:
+    """Refused and truncated requests are billed, so their usage must not be lost."""
+    seen: list[llm.Usage] = []
+    fake = FakeMessages(result=make_message("{", stop_reason))
+    with pytest.raises(error):
+        llm.complete_structured(
+            "q", Answer, client=as_client(fake), settings=SETTINGS, on_usage=seen.append
+        )
+    assert seen == [llm.Usage(10, 5)]
+
+
+def test_structured_does_not_report_usage_when_the_request_itself_fails() -> None:
+    seen: list[llm.Usage] = []
+    fake = FakeMessages(error=status_error(anthropic.RateLimitError, 429))
+    with pytest.raises(llm.LLMRateLimitError):
+        llm.complete_structured(
+            "q", Answer, client=as_client(fake), settings=SETTINGS, on_usage=seen.append
+        )
+    assert seen == []
