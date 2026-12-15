@@ -1,0 +1,155 @@
+{
+  "corpus": [
+    {
+      "stem": "rag_en",
+      "max_chars": null
+    },
+    {
+      "stem": "dnieper_en",
+      "max_chars": null
+    },
+    {
+      "stem": "kyiv_metro_uk",
+      "max_chars": 30000
+    }
+  ],
+  "questions": [
+    {
+      "id": "rag-1",
+      "lang": "en",
+      "text": "When was the term retrieval-augmented generation introduced?",
+      "doc": "rag_en",
+      "gold": [
+        "was introduced in a 2020 paper",
+        "first proposed in 2020"
+      ]
+    },
+    {
+      "id": "rag-2",
+      "lang": "uk",
+      "text": "Що в контексті RAG називають «prompt stuffing»?",
+      "doc": "rag_en",
+      "gold": [
+        "This technique has been called \"prompt stuffing.\""
+      ]
+    },
+    {
+      "id": "rag-3",
+      "lang": "en",
+      "text": "What trade-off is involved in choosing the chunk size?",
+      "doc": "rag_en",
+      "gold": [
+        "Chunk size involves a trade-off between focused retrieval and contextual completeness"
+      ]
+    },
+    {
+      "id": "rag-4",
+      "lang": "uk",
+      "text": "Чим розріджені вектори відрізняються від щільних?",
+      "doc": "rag_en",
+      "gold": [
+        "Dense vectors, which encode meaning"
+      ]
+    },
+    {
+      "id": "rag-5",
+      "lang": "en",
+      "text": "What is hybrid search and why is it used?",
+      "doc": "rag_en",
+      "gold": [
+        "do a traditional text search"
+      ]
+    },
+    {
+      "id": "rag-6",
+      "lang": "uk",
+      "text": "Яку помилку припустився Google Bard щодо телескопа Джеймса Вебба і чим це обернулось?",
+      "doc": "rag_en",
+      "gold": [
+        "$100 billion decline in Google's stock value"
+      ]
+    },
+    {
+      "id": "dnp-1",
+      "lang": "en",
+      "text": "How long is the Dnieper and how large is its drainage basin?",
+      "doc": "dnieper_en",
+      "gold": [
+        "Approximately 2,200 km (1,400 mi) long",
+        "The total length of the river is variously given as"
+      ]
+    },
+    {
+      "id": "dnp-2",
+      "lang": "uk",
+      "text": "Яку частку електроенергії України виробляють ГЕС на Дніпрі?",
+      "doc": "dnieper_en",
+      "gold": [
+        "which produce 10% of Ukraine's electricity"
+      ]
+    },
+    {
+      "id": "dnp-3",
+      "lang": "en",
+      "text": "What does the ancient name Borysthenes mean?",
+      "doc": "dnieper_en",
+      "gold": [
+        "meaning \"yellow place\""
+      ]
+    },
+    {
+      "id": "dnp-4",
+      "lang": "uk",
+      "text": "Скільки великих порогів було на Дніпрі?",
+      "doc": "dnieper_en",
+      "gold": [
+        "there were 9 major rapids"
+      ]
+    },
+    {
+      "id": "met-1",
+      "lang": "uk",
+      "text": "Яка експлуатаційна довжина Київського метрополітену і скільки в ньому станцій?",
+      "doc": "kyiv_metro_uk",
+      "gold": [
+        "69,648 км, 52 станції"
+      ]
+    },
+    {
+      "id": "met-2",
+      "lang": "en",
+      "text": "When did the first line of the Kyiv metro open and how long was it?",
+      "doc": "kyiv_metro_uk",
+      "gold": [
+        "першу чергу Київського метрополітену — ділянку Святошино-Броварської лінії завдовжки 5,2 км"
+      ]
+    },
+    {
+      "id": "met-3",
+      "lang": "en",
+      "text": "When was the one-billionth passenger of the Kyiv metro recorded?",
+      "doc": "kyiv_metro_uk",
+      "gold": [
+        "був відмічений мільярдний пасажир"
+      ]
+    },
+    {
+      "id": "met-4",
+      "lang": "uk",
+      "text": "Яка станція стала першою дворівневою станцією метро в Києві?",
+      "doc": "kyiv_metro_uk",
+      "gold": [
+        "«Позняки» стали першою дворівневою станцією"
+      ]
+    },
+    {
+      "id": "met-5",
+      "lang": "en",
+      "text": "For how long did the Kyiv metro stop operating during the coronavirus pandemic?",
+      "doc": "kyiv_metro_uk",
+      "gold": [
+        "Під час пандемії коронавірусу метрополітен не працював більше двох місяців"
+      ]
+    }
+  ]
+}

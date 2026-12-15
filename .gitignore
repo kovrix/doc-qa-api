@@ -14,3 +14,4 @@ wheels/
 
 # Downloaded sample articles for scratch experiments (third-party text)
 scratch/docs/
+scratch/.cache/

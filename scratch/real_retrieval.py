@@ -13,20 +13,17 @@ All DB work happens in a transaction that is rolled back (use --keep to commit).
 
 import argparse
 import asyncio
-import hashlib
-import math
-import random
 import re
-import time
 from collections.abc import Mapping
 from pathlib import Path
 
+from common import Pacer, fake_vector
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from doc_qa_api.config import get_settings
 from doc_qa_api.db import make_engine
-from doc_qa_api.embeddings import EmbeddingRateLimitError, EmbeddingResult, InputType, embed_texts
+from doc_qa_api.embeddings import EmbeddingResult
 from doc_qa_api.ingest import ingest_document
 from doc_qa_api.repository import search
 
@@ -45,14 +42,6 @@ QUESTIONS = [
 ]
 
 
-def fake_vector(t: str) -> list[float]:
-    """Deterministic pseudo-embedding for --dry-run (meaningless similarity)."""
-    rng = random.Random(hashlib.sha256(t.encode()).digest())
-    v = [rng.gauss(0, 1) for _ in range(get_settings().embedding_dim)]
-    norm = math.sqrt(sum(x * x for x in v))
-    return [x / norm for x in v]
-
-
 def literal(vec: list[float]) -> str:
     return "[" + ",".join(f"{x:.7g}" for x in vec) + "]"
 
@@ -63,48 +52,6 @@ def short(line: str) -> str:
 
 def snippet(t: str) -> str:
     return " ".join(t.split())[:110]
-
-
-class Pacer:
-    """Voyage without a payment method allows 3 requests/min and 10K tokens/min.
-
-    Sends texts in small batches, at least `pause` seconds apart, and retries once a minute
-    after a 429. With pause=0 and a big batch it is just embed_texts.
-    """
-
-    def __init__(self, pause: float, batch: int) -> None:
-        self.pause, self.batch = pause, batch
-        self.last = 0.0
-        self.tokens = 0
-        self.requests = 0
-
-    def embed(self, texts: list[str], input_type: InputType) -> EmbeddingResult:
-        vectors: list[list[float]] = []
-        for i in range(0, len(texts), self.batch):
-            result = self._request(texts[i : i + self.batch], input_type)
-            vectors.extend(result.vectors)
-        return EmbeddingResult(vectors, 0)
-
-    def _request(self, part: list[str], input_type: InputType) -> EmbeddingResult:
-        for attempt in range(4):
-            wait = self.last + self.pause - time.monotonic()
-            if wait > 0:
-                print(f"  ...pausing {wait:.0f}s (rate limit)", flush=True)
-                time.sleep(wait)
-            try:
-                result = embed_texts(part, input_type=input_type)
-            except EmbeddingRateLimitError:
-                self.last = time.monotonic()
-                if attempt == 3:
-                    raise
-                print("  ...rate limited, waiting 61s and retrying", flush=True)
-                time.sleep(61)
-                continue
-            self.last = time.monotonic()
-            self.tokens += result.total_tokens
-            self.requests += 1
-            return result
-        raise AssertionError("unreachable")
 
 
 async def explain(session: AsyncSession, sql: str, params: Mapping[str, object]) -> list[str]:
