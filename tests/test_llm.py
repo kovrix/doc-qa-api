@@ -1,5 +1,6 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, cast
 
 import anthropic
@@ -177,3 +178,29 @@ def test_unrelated_type_error_is_not_swallowed() -> None:
     fake = FakeMessages(error=TypeError("something else"))
     with pytest.raises(TypeError, match="something else"):
         llm.complete("q", client=as_client(fake), settings=SETTINGS)
+
+
+def test_real_client_without_credentials_becomes_auth_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Guards the message match against SDK wording changes. No network: fails before sending."""
+    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(llm.LLMAuthError):
+        llm.complete("q", settings=SETTINGS)
+    with pytest.raises(llm.LLMAuthError):
+        list(llm.stream_text("q", settings=SETTINGS))
+
+
+def test_real_client_with_missing_profile_becomes_auth_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ANTHROPIC_CONFIG_DIR pointing at an empty dir makes the SDK raise CredentialsError."""
+    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path))
+    with pytest.raises(llm.LLMAuthError):
+        llm.complete("q", settings=SETTINGS)
+    with pytest.raises(llm.LLMAuthError):
+        list(llm.stream_text("q", settings=SETTINGS))

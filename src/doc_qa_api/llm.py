@@ -70,7 +70,9 @@ def _translate(exc: anthropic.APIError) -> LLMError:
 
 
 def _is_missing_credentials(exc: TypeError) -> bool:
-    # The SDK raises a bare TypeError (not an APIError) when no credential can be resolved.
+    # The SDK raises a bare TypeError (not an APIError) when no credential can be resolved,
+    # so we can only recognise it by message. This is SDK-version dependent: if the wording
+    # changes, test_real_client_without_credentials_becomes_auth_error will fail.
     return "authentication method" in str(exc)
 
 
@@ -95,8 +97,8 @@ def complete(
 ) -> LLMResult:
     """One blocking request. Returns the text, token usage and stop reason."""
     settings = settings or get_settings()
-    client = client or anthropic.Anthropic()
     try:
+        client = client or anthropic.Anthropic()  # may raise CredentialsError
         message = client.messages.create(
             model=settings.llm_model,
             max_tokens=settings.llm_max_tokens,
@@ -105,6 +107,8 @@ def complete(
         )
     except anthropic.APIError as exc:
         raise _translate(exc) from exc
+    except anthropic.CredentialsError as exc:  # profile/federation credentials unusable
+        raise LLMAuthError(str(exc)) from exc
     except TypeError as exc:
         if _is_missing_credentials(exc):
             raise LLMAuthError(_NO_CREDENTIALS) from exc
@@ -122,8 +126,8 @@ def stream_text(
 ) -> Iterator[str]:
     """Yield text chunks as they arrive. `on_done` receives the final result (with usage)."""
     settings = settings or get_settings()
-    client = client or anthropic.Anthropic()
     try:
+        client = client or anthropic.Anthropic()  # may raise CredentialsError
         with client.messages.stream(
             model=settings.llm_model,
             max_tokens=settings.llm_max_tokens,
@@ -136,6 +140,8 @@ def stream_text(
                 on_done(LLMResult(_text(final), _usage(final), final.stop_reason))
     except anthropic.APIError as exc:
         raise _translate(exc) from exc
+    except anthropic.CredentialsError as exc:  # profile/federation credentials unusable
+        raise LLMAuthError(str(exc)) from exc
     except TypeError as exc:
         if _is_missing_credentials(exc):
             raise LLMAuthError(_NO_CREDENTIALS) from exc
