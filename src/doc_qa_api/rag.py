@@ -43,7 +43,7 @@ the documents do not contain it.
 """
 
 
-def _embed_query(text: str) -> list[float]:
+def default_embed_query(text: str) -> list[float]:
     return embed_texts([text], input_type="query").vectors[0]
 
 
@@ -71,11 +71,16 @@ def _render(text: str) -> str:
     return text.replace("</chunk", "<\\/chunk")
 
 
-def build_prompt(question: str, hits: list[SearchHit]) -> str:
+def format_chunks(hits: list[SearchHit]) -> str:
+    """The chunks as shown to the model, each tagged with its database id."""
     chunks = "\n".join(
         f'<chunk id="{h.chunk.id}">\n{_render(h.chunk.text)}\n</chunk>' for h in hits
     )
-    return f"<chunks>\n{chunks}\n</chunks>\n\nQuestion: {question}"
+    return f"<chunks>\n{chunks}\n</chunks>"
+
+
+def build_prompt(question: str, hits: list[SearchHit]) -> str:
+    return f"{format_chunks(hits)}\n\nQuestion: {question}"
 
 
 def verify_citations(answer: Answer, chunks: Mapping[int, str]) -> list[str]:
@@ -120,7 +125,7 @@ async def answer_question(
     *,
     document_id: int | None = None,
     k: int | None = None,
-    embed_query: QueryEmbedder = _embed_query,
+    embed_query: QueryEmbedder = default_embed_query,
     complete: Completer = _complete,
     max_attempts: int = 2,
     settings: Settings | None = None,

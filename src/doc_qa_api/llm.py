@@ -7,7 +7,7 @@ Typed SDK exceptions are translated into our own LLMError hierarchy.
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import anthropic
 from pydantic import BaseModel, ValidationError
@@ -166,6 +166,51 @@ def stream_text(
                 on_done(LLMResult(_text(final), _usage(final), final.stop_reason))
 
 
+def _raise_for_stop_reason(message: anthropic.types.Message, settings: Settings) -> None:
+    if message.stop_reason == "refusal":
+        details = message.stop_details
+        raise LLMRefusalError(
+            (details.explanation if details else None) or "The model refused to answer.",
+            details.category if details else None,
+        )
+    if message.stop_reason == "max_tokens":
+        raise LLMTruncatedError(
+            f"Output cut off at max_tokens={settings.llm_max_tokens}; raise DOC_QA_LLM_MAX_TOKENS."
+        )
+
+
+def create_with_tools(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    system: str,
+    client: anthropic.Anthropic | None = None,
+    settings: Settings | None = None,
+    on_usage: Callable[[Usage], None] | None = None,
+) -> anthropic.types.Message:
+    """One turn of a tool-use conversation: the raw Message, for the caller's loop to inspect.
+
+    Same error translation, usage reporting and refusal/truncation checks as the other calls.
+    `tool_choice` is left on auto (forced choice 400s on some models and, on Haiku 5.5, skips
+    thinking). `messages` must stay append-only between turns: thinking blocks are only valid
+    while everything sent before them is unchanged.
+    """
+    settings = settings or get_settings()
+    with _translated_errors():
+        client = client or anthropic.Anthropic()  # may raise CredentialsError
+        message = client.messages.create(
+            model=settings.llm_model,
+            max_tokens=settings.llm_max_tokens,
+            system=system,
+            tools=cast(Any, tools),
+            messages=cast(Any, messages),
+        )
+    if on_usage is not None:
+        on_usage(_usage(message))
+    _raise_for_stop_reason(message, settings)
+    return message
+
+
 def complete_structured[T: BaseModel](
     prompt: str,
     schema: type[T],
@@ -199,16 +244,7 @@ def complete_structured[T: BaseModel](
         )
     if on_usage is not None:
         on_usage(_usage(message))
-    if message.stop_reason == "refusal":
-        details = message.stop_details
-        raise LLMRefusalError(
-            (details.explanation if details else None) or "The model refused to answer.",
-            details.category if details else None,
-        )
-    if message.stop_reason == "max_tokens":
-        raise LLMTruncatedError(
-            f"Output cut off at max_tokens={settings.llm_max_tokens}; raise DOC_QA_LLM_MAX_TOKENS."
-        )
+    _raise_for_stop_reason(message, settings)
     try:
         return schema.model_validate_json(_text(message))
     except ValidationError as exc:

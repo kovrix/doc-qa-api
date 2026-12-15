@@ -294,3 +294,45 @@ def test_structured_does_not_report_usage_when_the_request_itself_fails() -> Non
             "q", Answer, client=as_client(fake), settings=SETTINGS, on_usage=seen.append
         )
     assert seen == []
+
+
+# --- create_with_tools -------------------------------------------------------------------------
+
+TOOLS: list[dict[str, Any]] = [
+    {"name": "t", "description": "d", "input_schema": {"type": "object", "properties": {}}}
+]
+
+
+def test_create_with_tools_sends_tools_system_and_messages_and_returns_the_message() -> None:
+    fake = FakeMessages(result=make_message("ok"))
+    history: list[dict[str, Any]] = [{"role": "user", "content": "hi"}]
+    message = llm.create_with_tools(
+        history, TOOLS, system="sys", client=as_client(fake), settings=SETTINGS
+    )
+    assert message.stop_reason == "end_turn"
+    (call,) = fake.calls
+    assert call["tools"] == TOOLS and call["system"] == "sys" and call["messages"] == history
+    assert call["model"] == "test-model" and call["max_tokens"] == 123
+    assert "tool_choice" not in call  # forced choice is avoided: it 400s on some models
+
+
+def test_create_with_tools_reports_usage_even_for_a_refusal_then_raises() -> None:
+    seen: list[llm.Usage] = []
+    fake = FakeMessages(result=make_message("", "refusal"))
+    with pytest.raises(llm.LLMRefusalError):
+        llm.create_with_tools(
+            [], TOOLS, system="s", client=as_client(fake), settings=SETTINGS, on_usage=seen.append
+        )
+    assert seen == [llm.Usage(10, 5)]
+
+
+def test_create_with_tools_raises_truncated_on_max_tokens() -> None:
+    fake = FakeMessages(result=make_message("{", "max_tokens"))
+    with pytest.raises(llm.LLMTruncatedError):
+        llm.create_with_tools([], TOOLS, system="s", client=as_client(fake), settings=SETTINGS)
+
+
+def test_create_with_tools_translates_api_errors() -> None:
+    fake = FakeMessages(error=status_error(anthropic.RateLimitError, 429))
+    with pytest.raises(llm.LLMRateLimitError):
+        llm.create_with_tools([], TOOLS, system="s", client=as_client(fake), settings=SETTINGS)

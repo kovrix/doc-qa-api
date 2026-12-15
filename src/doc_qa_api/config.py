@@ -33,6 +33,8 @@ class Settings(BaseSettings):
 
     # RAG: how many chunks go into the prompt. Measure on your own question set before changing.
     rag_top_k: int = 5
+    # Agent loop: model calls allowed before giving up (each call re-sends the whole history).
+    agent_max_steps: int = 4
 
     # SQLAlchemy async URL, e.g. postgresql+asyncpg://user:password@localhost:5432/doc_qa.
     # SecretStr keeps the password out of repr/logs; use .get_secret_value() to connect.
