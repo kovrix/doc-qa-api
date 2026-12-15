@@ -17,6 +17,15 @@ class Settings(BaseSettings):
     # so keep generous headroom over the visible answer length.
     llm_max_tokens: int = 2048
 
+    # Embeddings (Voyage). Credentials come from VOYAGE_API_KEY, read by the voyageai client.
+    embedding_model: str = "voyage-4-lite"
+    # Must match the model's output (and later the pgvector column). 1024 is the default for
+    # the voyage-4 / voyage-3.5 families, which also allow 2048, 512 and 256.
+    embedding_dim: int = 1024
+    # Texts per request. Voyage allows up to 1000 texts and a per-model token cap.
+    embedding_batch_size: int = 128
+    embedding_max_retries: int = 2
+
 
 @lru_cache
 def get_settings() -> Settings:
