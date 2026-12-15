@@ -109,6 +109,10 @@ async def corpus(session: AsyncSession) -> Corpus:
     in the dev database by earlier experiments cannot leak into the results.
     """
     await session.execute(text("delete from documents"))
+    # These tests check the pipeline, not approximate search. A document-filtered query may be
+    # planned as an HNSW scan, which on a handful of tied (orthogonal) vectors sometimes returns
+    # fewer rows than match; force the exact plan (seq scan + sort) so the results are stable.
+    await session.execute(text("set local enable_indexscan = off"))
     doc = await add_document(
         session,
         "geo",

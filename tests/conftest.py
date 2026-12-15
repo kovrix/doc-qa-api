@@ -36,6 +36,11 @@ async def session() -> AsyncIterator[AsyncSession]:
             pytest.skip("schema missing: run `uv run alembic upgrade head`")
         await conn.rollback()
         outer = await conn.begin()
+        # Every test rolls back, and each rolled-back insert leaves dead entries in the HNSW
+        # graph until VACUUM. They make approximate search miss rows (recall collapses after a
+        # few dozen runs), so rebuild the index from live rows first. REINDEX is transactional:
+        # the rollback below puts the original index back.
+        await conn.execute(text("reindex index ix_chunks_embedding_hnsw"))
         # Savepoint mode: session.commit() inside a test cannot escape the outer rollback.
         async with AsyncSession(
             bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False
