@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     chunk_max_chars: int = 1000
     chunk_overlap: int = 150
 
+    # RAG: how many chunks go into the prompt. Measure on your own question set before changing.
+    rag_top_k: int = 5
+
     # SQLAlchemy async URL, e.g. postgresql+asyncpg://user:password@localhost:5432/doc_qa.
     # SecretStr keeps the password out of repr/logs; use .get_secret_value() to connect.
     database_url: SecretStr | None = None
