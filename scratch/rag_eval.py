@@ -18,7 +18,18 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from common import CACHE_PATH, CachedEmbedder, Pacer, fake_vector, load_corpus
+from common import (
+    CACHE_PATH,
+    NEGATIVES,
+    CachedEmbedder,
+    Negative,
+    Pacer,
+    cost,
+    fake_complete,
+    fake_vector,
+    load_corpus,
+    snip,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from doc_qa_api.config import get_settings
@@ -27,41 +38,9 @@ from doc_qa_api.embeddings import EmbeddingAuthError, EmbeddingError, EmbeddingR
 from doc_qa_api.evaluation import EvalSet, Question, relevant_chunks
 from doc_qa_api.llm import LLMAuthError, LLMError, Usage, complete_structured
 from doc_qa_api.rag import RagResult, answer_question
-from doc_qa_api.schemas import Answer, Citation
+from doc_qa_api.schemas import Answer
 
 HERE = Path(__file__).parent
-
-# $ per 1M tokens (input, output). Source: Anthropic price list for these model ids.
-PRICES = {
-    "claude-haiku-5-5": (0.10, 0.50),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-opus-5-5": (4.00, 20.00),
-}
-
-
-@dataclass(frozen=True)
-class Negative:
-    id: str
-    lang: str
-    text: str
-    absent: str  # regex that must NOT match the corpus: proves the answer is really absent
-
-
-NEGATIVES = [
-    Negative("neg-1", "en", "Who painted the Mona Lisa?", r"Mona|Leonardo|Мона|Леонардо"),
-    Negative(
-        "neg-2",
-        "uk",
-        "Яка максимальна швидкість руху поїздів Київського метро?",
-        r"км/год|швидкість руху|максимальна швидк",
-    ),
-    Negative(
-        "neg-3",
-        "en",
-        "What is the population of the city of Kherson?",
-        r"inhabitants|residents|population of",
-    ),
-]
 
 
 @dataclass
@@ -72,34 +51,6 @@ class Row:
     usages: list[Usage]
     gold_in_prompt: bool = False
     cites_gold: bool = False
-
-
-def cost(model: str, usages: list[Usage]) -> float | None:
-    if model not in PRICES:
-        return None
-    price_in, price_out = PRICES[model]
-    tin = sum(u.input_tokens for u in usages)
-    tout = sum(u.output_tokens for u in usages)
-    return (tin * price_in + tout * price_out) / 1e6
-
-
-def snip(text: str, width: int) -> str:
-    one = " ".join(text.split())
-    return one if len(one) <= width else one[: width - 1] + "…"
-
-
-def fake_complete(prompt: str, system: str) -> Answer:
-    """--dry-run stand-in for Claude: quotes the start of the first chunk it is given."""
-    if any(n.text in prompt for n in NEGATIVES):
-        return Answer(answer="The documents do not contain this.", citations=[], found=False)
-    match = re.search(r'<chunk id="(\d+)">\n(.*?)\n</chunk>', prompt, re.S)
-    assert match
-    quote = " ".join(match.group(2).split())[:40]
-    return Answer(
-        answer="(fake answer)",
-        found=True,
-        citations=[Citation(chunk_id=int(match[1]), quote=quote)],
-    )
 
 
 async def main(args: argparse.Namespace) -> None:
