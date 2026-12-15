@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,6 +26,19 @@ class Settings(BaseSettings):
     # Texts per request. Voyage allows up to 1000 texts and a per-model token cap.
     embedding_batch_size: int = 128
     embedding_max_retries: int = 2
+
+    # Chunking (characters). Overlap is made of whole sentences, so it may come out smaller.
+    chunk_max_chars: int = 1000
+    chunk_overlap: int = 150
+
+    # SQLAlchemy async URL, e.g. postgresql+asyncpg://user:password@localhost:5432/doc_qa.
+    # SecretStr keeps the password out of repr/logs; use .get_secret_value() to connect.
+    database_url: SecretStr | None = None
+    db_pool_size: int = 5
+    db_echo: bool = False
+    # pgvector hnsw.ef_search (1..1000, server default 40): candidates kept during an HNSW scan.
+    # Higher = better recall, slower. search() sets it explicitly for every query.
+    hnsw_ef_search: int = 40
 
 
 @lru_cache
