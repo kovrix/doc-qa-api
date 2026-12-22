@@ -175,7 +175,7 @@ def test_join_chunks_does_not_depend_on_the_order_of_the_chunks() -> None:
 
 def test_join_chunks_restores_random_texts_exactly() -> None:
     rng = random.Random(7)
-    alphabet = "аб ґ.!?\n\n ABC"
+    alphabet = "аб ґ.!?\n\n ABC🌊"  # the emoji is one character here, two UTF-16 units in JS
     for _ in range(200):
         text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 300)))
         max_chars = rng.randint(1, 60)

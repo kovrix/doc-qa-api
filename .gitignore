@@ -15,3 +15,6 @@ wheels/
 # Downloaded sample articles for scratch experiments (third-party text)
 scratch/docs/
 scratch/.cache/
+
+# Local Claude Code settings and permissions
+.claude/

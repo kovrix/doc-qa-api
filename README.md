@@ -47,7 +47,8 @@ as in Setup, plus the database from the section above.
 
 Each citation is `{document_id, document_title, chunk_id, quote, start, end}`: `start`/`end` are a
 half-open character span in the text **as it was uploaded**, so `text[start:end] == quote` and a UI
-can highlight it. If a quote only matched after Unicode normalisation it has no exact offset: the
+can highlight it. A character is a Unicode code point (Python `str` index): an emoji counts as one,
+so a JavaScript client must not use `String.slice` (UTF-16 units) and should split with `Array.from`. If a quote only matched after Unicode normalisation it has no exact offset: the
 span is then the whole chunk and `quote` is the model's wording.
 
 Closing the connection cancels the agent run; a model call already in flight still finishes.

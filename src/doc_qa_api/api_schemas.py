@@ -92,8 +92,10 @@ class CitationData(BaseModel):
     chunk_id: int
     quote: str
     # Half-open character span of the quote in the document text as it was uploaded, so
-    # text[start:end] == quote. If the quote cannot be located exactly (it only matched after
-    # Unicode normalisation) the span is the whole chunk and `quote` is the model's wording.
+    # text[start:end] == quote. A character is a Python str index, i.e. a Unicode code point:
+    # an emoji counts as one, while JavaScript's UTF-16 string indexes count it as two.
+    # If the quote cannot be located exactly (it only matched after Unicode normalisation) the
+    # span is the whole chunk and `quote` is the model's wording.
     start: int
     end: int
 

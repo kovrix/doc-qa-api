@@ -25,7 +25,8 @@ export interface Citation {
   document_title: string
   chunk_id: number
   quote: string
-  /** Півінтервал [start, end) у тексті документа, як його завантажили. */
+  /** Півінтервал [start, end) у тексті документа, як його завантажили. Одиниця це символ Python
+   *  (кодова точка Unicode), а не одиниця UTF-16 у JS: див. lib/highlight.ts. */
   start: number
   end: number
 }
