@@ -12,7 +12,7 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 import anthropic
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Request, Response
@@ -54,7 +54,13 @@ from doc_qa_api.llm import (
     LLMTruncatedError,
 )
 from doc_qa_api.rag import QueryEmbedder, default_embed_query, locate_quote
-from doc_qa_api.repository import delete_document, document_titles, get_document, list_documents
+from doc_qa_api.repository import (
+    delete_document,
+    document_titles,
+    get_document,
+    has_chunks,
+    list_documents,
+)
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +104,16 @@ async def require_document(body: AskRequest, session: SessionDep) -> None:
 
 
 router = APIRouter()
+
+# The answer when there are no chunks to search (no document, or a document without text).
+NOTHING_TO_SEARCH: dict[str, Any] = {
+    "status": "not_found",
+    "found": False,
+    "answer": "There is nothing to search yet: no document text has been uploaded.",
+    "citations": [],
+    "steps": 0,
+    "searches": 0,
+}
 
 
 # --- documents ---------------------------------------------------------------------------------
@@ -269,6 +285,16 @@ async def ask(
     embed_query: QueryEmbedderDep,
     settings: SettingsDep,
 ) -> AsyncIterator[ServerSentEvent]:
+    # Nothing to search means the model could only say so, at the price of two or three calls.
+    searchable = await has_chunks(session, body.document_id)
+    # Also ends the transaction that started with require_document: no connection stays checked
+    # out while we wait for the model.
+    await session.commit()
+    if not searchable:
+        yield _sse("answer", AnswerData(**NOTHING_TO_SEARCH))
+        yield _sse("done", DoneData())
+        return
+
     def run(on_event: EventHandler) -> Awaitable[AgentResult]:
         return run_agent(
             session,

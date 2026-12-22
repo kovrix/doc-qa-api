@@ -10,6 +10,7 @@ from doc_qa_api.repository import (
     delete_document,
     document_titles,
     get_document,
+    has_chunks,
     list_documents,
     search,
 )
@@ -329,3 +330,14 @@ async def test_document_titles_maps_ids_and_skips_unknown_ones(session: AsyncSes
         b.id: "Beta",
     }
     assert await document_titles(session, set()) == {}
+
+
+async def test_has_chunks_looks_anywhere_or_inside_one_document(session: AsyncSession) -> None:
+    assert await has_chunks(session) is False  # the fixture starts from an empty database
+    empty = await add_document(session, "Empty", [], [])
+    assert await has_chunks(session) is False and await has_chunks(session, empty.id) is False
+    full = await add_document(session, "Full", text_chunks(1), [basis(0)])
+    assert await has_chunks(session) is True
+    assert await has_chunks(session, full.id) is True
+    assert await has_chunks(session, empty.id) is False
+    assert await has_chunks(session, full.id + 1_000_000) is False

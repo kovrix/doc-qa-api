@@ -163,11 +163,14 @@ async def test_ask_streams_progress_then_a_verified_answer(
     assert step1 == {"step": 1, "max_steps": 3}
     assert step2 == {"step": 2, "max_steps": 3}
     assert search["query"] == "capital of France" and search["document_id"] is None
-    assert [h["chunk_id"] for h in search["hits"]][:2] == [
+    # Only the best hit has a defined place: the other two chunks tie at a score of 0.
+    assert search["hits"][0]["chunk_id"] == corpus.paris_chunk_id
+    assert search["hits"][0]["score"] == pytest.approx(1.0)
+    assert {h["chunk_id"] for h in search["hits"]} == {
         corpus.paris_chunk_id,
         corpus.berlin_chunk_id,
-    ]
-    assert search["hits"][0]["score"] == pytest.approx(1.0)
+        corpus.cats_chunk_id,
+    }
     assert done == {}
 
     (citation,) = final["citations"]
@@ -311,6 +314,70 @@ async def test_ask_falls_back_to_the_chunk_span_when_the_quote_cannot_be_located
     assert citation["quote"] == quote  # the model's wording: it is not in the raw text
     assert (citation["start"], citation["end"]) == (40, 40 + len(chunk_text))  # the whole chunk
     assert citation["document_title"] == "Ріки"
+
+
+class SessionProbe(FakeClient):
+    """Records whether the session still holds a transaction whenever the model is called."""
+
+    def __init__(self, session: AsyncSession, *replies: Any) -> None:
+        super().__init__(*replies)
+        self.session = session
+        self.in_transaction: list[bool] = []
+
+    def create(self, **kwargs: Any) -> Any:
+        self.in_transaction.append(self.session.in_transaction())
+        return super().create(**kwargs)
+
+
+async def test_ask_holds_no_database_transaction_while_the_model_thinks(
+    session: AsyncSession, corpus: Corpus
+) -> None:
+    llm = SessionProbe(
+        session,
+        reply(search_call("c1", "capital of France")),
+        reply(search_call("c2", "capital of Germany")),
+        reply(submit_call("s1", answer(False, text="Not sure."))),
+    )
+    async with api_client(session, llm=llm) as http:
+        response = await http.post("/ask", json={"question": "Which capitals do you know?"})
+
+    assert names(parse_sse(response.text)).count("search") == 2
+    # A connection checked out for the whole stream would let a few /ask calls exhaust the pool.
+    assert llm.in_transaction == [False, False, False]
+
+
+async def test_ask_with_nothing_uploaded_answers_without_calling_the_model(
+    session: AsyncSession,
+) -> None:
+    await session.execute(text("delete from documents"))
+    llm = FakeClient()  # any model call would raise
+    async with api_client(session, llm=llm) as http:
+        response = await http.post("/ask", json={"question": "How long is the Dnieper?"})
+
+    assert response.status_code == 200
+    events = parse_sse(response.text)
+    assert names(events) == ["answer", "done"]
+    assert events[0][1] == {
+        "status": "not_found",
+        "found": False,
+        "answer": "There is nothing to search yet: no document text has been uploaded.",
+        "citations": [],
+        "steps": 0,
+        "searches": 0,
+    }
+    assert llm.requests == []
+
+
+async def test_ask_about_a_document_without_chunks_also_skips_the_model(
+    session: AsyncSession, corpus: Corpus
+) -> None:
+    empty = await add_document(session, "Empty", [], [])
+    llm = FakeClient()
+    async with api_client(session, llm=llm) as http:
+        response = await http.post("/ask", json={"question": "Anything?", "document_id": empty.id})
+
+    assert names(parse_sse(response.text)) == ["answer", "done"]  # others have chunks, this not
+    assert llm.requests == []
 
 
 # --- POST /ask: rejected before the stream starts ----------------------------------------------

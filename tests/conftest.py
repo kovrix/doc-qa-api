@@ -44,6 +44,9 @@ async def session() -> AsyncIterator[AsyncSession]:
         # long-running scratch script (they hold a transaction open) fails the tests quickly with
         # "lock timeout" instead of hanging them.
         await conn.execute(text("set local lock_timeout = '10s'"))
+        # Tests assume an empty database, but the dev database may hold real uploads (the API
+        # writes there). Hide them inside this transaction; the rollback brings them back.
+        await conn.execute(text("delete from documents"))
         await conn.execute(text("reindex index ix_chunks_embedding_hnsw"))
         # Savepoint mode: session.commit() inside a test cannot escape the outer rollback.
         async with AsyncSession(

@@ -110,6 +110,14 @@ async def get_document(session: AsyncSession, document_id: int) -> DocumentSumma
     return DocumentSummary(*row) if row is not None else None
 
 
+async def has_chunks(session: AsyncSession, document_id: int | None = None) -> bool:
+    """Whether there is anything to search: in one document, or anywhere when None."""
+    stmt = select(Chunk.id).limit(1)
+    if document_id is not None:
+        stmt = stmt.where(Chunk.document_id == document_id)
+    return (await session.execute(stmt)).first() is not None
+
+
 async def document_titles(session: AsyncSession, document_ids: Collection[int]) -> dict[int, str]:
     """Titles by id; ids that no longer exist are simply absent from the result."""
     if not document_ids:

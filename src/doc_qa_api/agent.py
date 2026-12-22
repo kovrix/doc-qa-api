@@ -194,8 +194,9 @@ async def run_agent(
     `document_id` scopes every search (the model cannot widen it). `embed_query` and `client`
     are injectable. Provider errors (LLMError) propagate; a failing embedder is reported to the
     model as an is_error tool result instead, because the model can still answer without it.
-    `on_event` receives progress events (the agent knows nothing about who listens: a log, a
-    queue behind an SSE stream, a test); the final outcome is the return value.
+    The session is only read from; it is committed after every search to release its connection
+    (see run_search). `on_event` receives progress events (the agent knows nothing about who
+    listens: a log, a queue behind an SSE stream, a test); the final outcome is the return value.
     """
     if not question.strip():
         raise ValueError("question is empty")
@@ -239,6 +240,11 @@ async def run_agent(
         hits = await search(
             session, vector, k=settings.rag_top_k, document_id=scope, settings=settings
         )
+        # Reading is done. End the transaction so its connection goes back to the pool instead of
+        # sitting "idle in transaction" while the model thinks (a few concurrent runs would
+        # otherwise exhaust the pool). Hence the session must have nothing pending, and should
+        # keep loaded rows usable afterwards (expire_on_commit=False): the hits are used later.
+        await session.commit()
         finished = SearchCall(args.query, scope, hits)
         searches.append(finished)
         emit(SearchFinished(step, finished))

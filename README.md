@@ -51,6 +51,19 @@ span is then the whole chunk and `quote` is the model's wording.
 
 Closing the connection cancels the agent run; a model call already in flight still finishes.
 
+When there is nothing to search (no chunks at all, or none in the requested document) the stream is
+just `answer` (`not_found`, `steps: 0`) and `done`: the model is not called. No database
+connection is held while the model thinks; the session is committed after the lookup and after
+every search.
+
+## Known limitations
+- **Citations are checked for existence, not for support.** `verify_citations` proves that every
+  cited chunk was provided and every quote appears verbatim in it. It does not prove that each
+  claim in the answer rests on those quotes: the model can add a true-sounding sentence (say, a
+  ranking of rivers by length) that no citation covers. Treat the answer text as the model's
+  words and the citations as the evidence it chose to show.
+- Sentence splitting is naive (abbreviations like "e.g." end a sentence), see `chunking.py`.
+
 ## Search notes
 - Cosine distance (`<=>`) matches the HNSW index (`vector_cosine_ops`); score = 1 - distance.
 - While the corpus is small, Postgres uses a sequential scan (exact), and a filter by document

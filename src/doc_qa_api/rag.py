@@ -90,6 +90,8 @@ def verify_citations(answer: Answer, chunks: Mapping[int, str]) -> list[str]:
     `chunks` maps the chunk ids that were put in the prompt to their text. Checks:
     found=True needs citations and found=False needs none; every cited id was really provided;
     every quote is non-empty and appears verbatim (whitespace-insensitive) in that very chunk.
+
+    This proves the citations exist, not that every claim in `answer` is supported by them.
     """
     problems: list[str] = []
     if answer.found and not answer.citations:

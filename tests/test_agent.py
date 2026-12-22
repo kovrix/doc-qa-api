@@ -100,6 +100,16 @@ class FakeClient:
         return self  # type: ignore[return-value]
 
 
+class FakeSession:
+    """Only what run_agent may call on a session: commit."""
+
+    def __init__(self, log: list[str]) -> None:
+        self.log = log
+
+    async def commit(self) -> None:
+        self.log.append("commit")
+
+
 class Deps:
     """Scripted search results (one list per call) and a recording query embedder."""
 
@@ -108,6 +118,8 @@ class Deps:
         self.embed_error = embed_error
         self.embedded: list[str] = []
         self.search_calls: list[dict[str, Any]] = []
+        self.log: list[str] = []  # "search" / "commit" / "model", in the order they happen
+        self.session = FakeSession(self.log)
 
     def embed_query(self, query: str) -> list[float]:
         self.embedded.append(query)
@@ -116,6 +128,7 @@ class Deps:
         return [1.0, 0.0]
 
     async def search(self, session: Any, vec: list[float], **kwargs: Any) -> list[SearchHit]:
+        self.log.append("search")
         self.search_calls.append(kwargs)
         return self.hit_lists.pop(0) if self.hit_lists else []
 
@@ -125,7 +138,7 @@ async def run(
 ) -> agent.AgentResult:
     monkeypatch.setattr(agent, "search", deps.search)
     return await run_agent(
-        None,  # type: ignore[arg-type]
+        deps.session,  # type: ignore[arg-type]
         question,
         embed_query=deps.embed_query,
         client=client.as_client(),
@@ -650,3 +663,42 @@ async def test_the_run_works_without_an_event_handler(monkeypatch: pytest.Monkey
     client = FakeClient(reply(submit_call("s1", GREETING_REPLY)))
     result = await run(client, Deps(), monkeypatch)  # on_event defaults to None
     assert result.steps == 1
+
+
+# --- the connection is not held while the model thinks -------------------------------------------
+
+
+class LoggingClient(FakeClient):
+    def __init__(self, log: list[str], *replies: Message | Exception) -> None:
+        super().__init__(*replies)
+        self.log = log
+
+    def create(self, **kwargs: Any) -> Message:
+        self.log.append("model")
+        return super().create(**kwargs)
+
+
+async def test_the_transaction_ends_after_every_search_before_the_model_is_called_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deps = Deps([hit(11, PARIS)], [hit(12, BERLIN)])
+    client = LoggingClient(
+        deps.log,
+        reply(search_call("c1", "france")),
+        reply(search_call("c2", "germany")),
+        reply(submit_call("s1", GOOD)),
+    )
+
+    await run(client, deps, monkeypatch)
+
+    assert deps.log == [
+        "model", "search", "commit",
+        "model", "search", "commit",
+        "model",
+    ]  # fmt: skip
+
+
+async def test_a_run_without_searches_never_commits(monkeypatch: pytest.MonkeyPatch) -> None:
+    deps = Deps()
+    await run(FakeClient(reply(submit_call("s1", GREETING_REPLY))), deps, monkeypatch)
+    assert deps.log == []
