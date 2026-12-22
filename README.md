@@ -27,6 +27,7 @@ as in Setup, plus the database from the section above.
 
 | Request | Result |
 |---|---|
+| `GET /health` | `{"status": "ok"}`; the only endpoint that needs no access code |
 | `POST /documents` `{"title", "text"}` | 201 with `{id, title, created_at, chunks}`; 422 on a blank title or text, 413 above `DOC_QA_MAX_REQUEST_BYTES` (default 500000), 502/503 if the embedding provider fails (nothing is stored) |
 | `GET /documents` | the documents, newest first, with chunk counts |
 | `GET /documents/{id}` | the document with its `text` (rebuilt from the chunks); 404 if unknown |
@@ -65,6 +66,58 @@ every search.
   ranking of rivers by length) that no citation covers. Treat the answer text as the model's
   words and the citations as the evidence it chose to show.
 - Sentence splitting is naive (abbreviations like "e.g." end a sentence), see `chunking.py`.
+
+## Protection before deploying
+Without it anyone who knows the address can spend your Anthropic and Voyage money and delete
+documents. Four layers, from the outside in:
+
+1. **Who may call.** One shared access code, sent as `Authorization: Bearer <code>` to every
+   endpoint except `GET /health`. Give it to the people you show the project to. It is compared with
+   `secrets.compare_digest` by a middleware that runs before routing and before the body is read,
+   so a stranger gets 401 for everything: broken JSON and unknown paths included, never a 422/404
+   that would reveal the API's shape. In production `/docs`, `/redoc` and `/openapi.json` are not
+   served at all.
+   Generate one: `python -c "import secrets; print(secrets.token_urlsafe(24))"`.
+2. **How often.** Per client IP, sliding window, answered with `429` and a `Retry-After` header:
+   `POST /ask` 10 per minute, `POST /documents` 5 per hour.
+3. **How much in total.** A cap on `POST /ask` for the whole service per UTC day (default 200),
+   because the code can travel further than you intended. The reply is a `429` whose `Retry-After`
+   runs to UTC midnight and whose body has `"code": "daily_limit"` (per-IP refusals say
+   `"rate_limited"`).
+4. **The last line.** A spending limit in the Anthropic Console, and a dedicated, revocable API key
+   for the deployment (`ANTHROPIC_API_KEY` in the platform's environment instead of `ant auth
+   login`). Voyage's free tier has a hard request limit: two visitors at once can already get a
+   503 on upload, so check your limits before a demo.
+
+| Setting (env) | Default | Meaning |
+|---|---|---|
+| `DOC_QA_ENVIRONMENT` | `development` | `production` **refuses to start** without a strong access code |
+| `DOC_QA_ACCESS_CODE` | unset | the code; in production at least 16 characters. Unset in development means no access control (a warning is logged) |
+| `DOC_QA_CLIENT_IP_HEADER` | unset | header with the client IP behind a proxy, e.g. `cf-connecting-ip` |
+| `DOC_QA_RATE_LIMIT_ASK` / `_WINDOW_SECONDS` | 10 / 60 | questions per IP per window |
+| `DOC_QA_RATE_LIMIT_UPLOAD` / `_WINDOW_SECONDS` | 5 / 3600 | uploads per IP per window |
+| `DOC_QA_DAILY_ASK_LIMIT` | 200 | questions per UTC day, all clients together |
+
+Things to know:
+- **The counters live in this process's memory.** A restart resets every limit and the daily cap, so
+  a crash loop or a redeploy hands out fresh budgets, and running several worker processes would
+  give each its own counters. Run one process, or move the counters to Redis (as `task-tracker-api`
+  does) before scaling out. The limiter remembers at most 10,000 clients and forgets the oldest.
+- **Behind a proxy every client looks like the proxy** unless `DOC_QA_CLIENT_IP_HEADER` is set; the
+  header is ignored otherwise, because a client could invent any address and dodge the limits. Set
+  it only when *every* request passes through a proxy that overwrites that header (Cloudflare does
+  for `cf-connecting-ip`); a value that is not an IP address is ignored.
+- **Everyone with the code can delete any document.** There are no users, so no isolation. Keep
+  the texts you show somewhere else so you can upload them again.
+- **Uploads have no daily cap**, only the per-IP limit. That is enough for a demo as long as
+  Anthropic and Voyage have spending limits set on their side.
+- **On a free Render instance the service sleeps, and waking it resets the counters**, the daily
+  cap included. This makes the spending limit in the Anthropic Console mandatory, not optional.
+- Requests refused with 401, 404 or 422 do not use up anyone's budget, and a request over its own
+  per-IP limit does not eat the daily cap.
+- The code is typed into the web UI and kept in `sessionStorage` (it is never baked into the
+  frontend build, where everyone could read it). Like any token in the browser, a script injected
+  into the page could read it.
 
 ## Web UI
 React + Vite + TypeScript in `web/` (see `web/README.md`): documents with upload and delete, a

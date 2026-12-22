@@ -10,12 +10,14 @@ shutdown; every request gets its own database session.
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Annotated, Any, cast
 
 import anthropic
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -64,6 +66,17 @@ from doc_qa_api.repository import (
     has_chunks,
     list_documents,
 )
+from doc_qa_api.security import (
+    DOCS_PATHS,
+    HEALTH_PATH,
+    AccessMiddleware,
+    Clock,
+    Limits,
+    RateLimited,
+    check_serving_config,
+    client_ip,
+    configured_code,
+)
 
 log = logging.getLogger(__name__)
 
@@ -106,7 +119,39 @@ async def require_document(body: AskRequest, session: SessionDep) -> None:
         raise HTTPException(status_code=404, detail=f"Document {body.document_id} not found")
 
 
+def _limits(request: Request) -> Limits:
+    return cast(Limits, request.app.state.limits)
+
+
+async def limit_asks(
+    request: Request, settings: SettingsDep, _document: Annotated[None, Depends(require_document)]
+) -> None:
+    """Per-IP limit, then the daily cap. Runs only for a well-formed request to a document that
+    exists (so refused 422/404 requests cost nothing), and before the stream, so a refusal is a
+    real 429. The per-IP check comes first: a client over its own limit never eats the daily cap.
+    """
+    limits = _limits(request)
+    wait = limits.ask.hit(client_ip(request, settings.client_ip_header))
+    if wait is not None:
+        raise RateLimited("rate_limited", "Too many questions from your address.", wait)
+    wait = limits.daily_ask.hit()
+    if wait is not None:
+        raise RateLimited("daily_limit", "The service's daily question limit is used up.", wait)
+
+
+async def limit_uploads(request: Request, settings: SettingsDep, body: DocumentCreate) -> None:
+    """Per-IP limit on uploads (each one costs embedding requests). The body parameter makes the
+    check run only after the request validated, like limit_asks."""
+    _ = body
+    wait = _limits(request).upload.hit(client_ip(request, settings.client_ip_header))
+    if wait is not None:
+        raise RateLimited("rate_limited", "Too many uploads from your address.", wait)
+
+
+# Access control is AccessMiddleware (create_app): it runs before routing and body parsing.
 router = APIRouter()
+public_router = APIRouter()
+
 
 # The answer when there are no chunks to search (no document, or a document without text).
 NOTHING_TO_SEARCH: dict[str, Any] = {
@@ -119,10 +164,16 @@ NOTHING_TO_SEARCH: dict[str, Any] = {
 }
 
 
+@public_router.get(HEALTH_PATH)
+async def health() -> dict[str, str]:
+    """Liveness for the platform's health check: no code needed, no database, no cost."""
+    return {"status": "ok"}
+
+
 # --- documents ---------------------------------------------------------------------------------
 
 
-@router.post("/documents", status_code=201)
+@router.post("/documents", status_code=201, dependencies=[Depends(limit_uploads)])
 async def create_document(
     body: DocumentCreate,
     session: SessionDep,
@@ -291,7 +342,7 @@ async def stream_answer(run: AgentRunner, session: AsyncSession) -> AsyncGenerat
             task.exception()  # mark as retrieved: it was reported above, or nobody is listening
 
 
-@router.post("/ask", response_class=EventSourceResponse, dependencies=[Depends(require_document)])
+@router.post("/ask", response_class=EventSourceResponse, dependencies=[Depends(limit_asks)])
 async def ask(
     body: AskRequest,
     session: SessionDep,
@@ -327,8 +378,22 @@ async def ask(
 # --- application -------------------------------------------------------------------------------
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+async def rate_limited_handler(request: Request, exc: Exception) -> JSONResponse:
+    limited = cast(RateLimited, exc)
+    return JSONResponse(
+        status_code=429,
+        content={"detail": limited.message, "code": limited.code},
+        headers={"Retry-After": str(limited.retry_after)},
+    )
+
+
+def create_app(settings: Settings | None = None, *, clock: Clock = time.time) -> FastAPI:
+    """The application. Raises ConfigurationError (the process does not start) when the settings
+    would serve production without an access code. `clock` is for tests of the limits."""
     settings = settings or get_settings()
+    check_serving_config(settings)
+    if configured_code(settings) is None:
+        log.warning("No DOC_QA_ACCESS_CODE: every endpoint is open to anyone who can reach it.")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -341,8 +406,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.anthropic = client
             yield
 
-    app = FastAPI(title="doc-qa-api", lifespan=lifespan, max_body_size=settings.max_request_bytes)
+    production = settings.environment == "production"
+    app = FastAPI(
+        title="doc-qa-api",
+        lifespan=lifespan,
+        max_body_size=settings.max_request_bytes,
+        # No interactive docs or schema for strangers to read on a deployment
+        docs_url=None if production else "/docs",
+        redoc_url=None if production else "/redoc",
+        openapi_url=None if production else "/openapi.json",
+    )
+    public = frozenset({HEALTH_PATH}) if production else frozenset({HEALTH_PATH}) | DOCS_PATHS
+    app.add_middleware(AccessMiddleware, code=configured_code(settings), public_paths=public)
     app.state.settings = settings
+    app.state.limits = Limits.from_settings(settings, clock)
+    app.add_exception_handler(RateLimited, rate_limited_handler)
+    app.include_router(public_router)
     app.include_router(router)
     return app
 

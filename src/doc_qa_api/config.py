@@ -1,6 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -49,6 +50,25 @@ class Settings(BaseSettings):
     # Cyrillic text takes 2+ bytes per character in UTF-8, so 500 kB is roughly 250k characters,
     # i.e. a few hundred chunks (and Voyage requests) per upload.
     max_request_bytes: int = 500_000
+
+    # --- Protection against strangers spending your money (see security.py) ---
+    # "production" refuses to start without a strong access code instead of opening to everyone.
+    environment: Literal["development", "production"] = "development"
+    # One shared code, sent as `Authorization: Bearer <code>` to every endpoint except /health.
+    # Unset in development means no access control at all. SecretStr keeps it out of repr/logs.
+    access_code: SecretStr | None = None
+    # Header that carries the client's IP behind a proxy (e.g. cf-connecting-ip). Ignored until
+    # set: otherwise any client could pick its own address and dodge the limits. Set it only when
+    # EVERY request passes through a proxy that overwrites this header.
+    client_ip_header: str | None = None
+    # Per client IP, sliding window. Counters live in this process's memory: a restart resets them
+    # and several worker processes would each count on their own.
+    rate_limit_ask: int = Field(default=10, ge=1)
+    rate_limit_ask_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_upload: int = Field(default=5, ge=1)
+    rate_limit_upload_window_seconds: int = Field(default=3600, ge=1)
+    # Questions per UTC day for the whole service, however many IPs or codes are in play.
+    daily_ask_limit: int = Field(default=200, ge=1)
 
 
 @lru_cache

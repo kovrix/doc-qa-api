@@ -8,7 +8,7 @@ httpx's ASGI transport in the test's own event loop, so the app shares the test'
 import asyncio
 import json
 import unicodedata
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -43,7 +43,20 @@ from doc_qa_api.repository import add_document
 from tests.conftest import basis
 from tests.test_agent import FakeClient, answer, reply, search_call, submit_call
 
-SETTINGS = Settings(rag_top_k=3, agent_max_steps=3)
+
+def make_settings(**overrides: Any) -> Settings:
+    """Settings with access control pinned off, so a developer's .env cannot change these tests."""
+    base: dict[str, Any] = {
+        "rag_top_k": 3,
+        "agent_max_steps": 3,
+        "environment": "development",
+        "access_code": None,
+        "client_ip_header": None,
+    }
+    return Settings(**{**base, **overrides})
+
+
+SETTINGS = make_settings()
 
 # The "uploaded" text and the one chunk of it that gets cited (chunk offsets are positions in it).
 PREFIX = "Geography notes. " * 6
@@ -96,8 +109,10 @@ async def api_client(
     llm: FakeClient | None = None,
     settings: Settings = SETTINGS,
     embed_documents: Any = None,
+    clock: Callable[[], float] | None = None,
+    headers: httpx.Headers | Mapping[str, str] | None = None,
 ) -> AsyncGenerator[httpx.AsyncClient]:
-    app = create_app(settings)
+    app = create_app(settings, clock=clock) if clock is not None else create_app(settings)
 
     async def use_session() -> AsyncIterator[AsyncSession]:
         yield session  # type: ignore[misc]
@@ -109,7 +124,9 @@ async def api_client(
     if embed_documents is not None:
         app.dependency_overrides[get_document_embedder] = lambda: embed_documents
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test", headers=headers
+    ) as http:
         yield http
 
 
@@ -486,7 +503,7 @@ class RecordingEmbedder:
         return EmbeddingResult(vectors=[basis(i) for i in range(len(texts))], total_tokens=1)
 
 
-SMALL_CHUNKS = Settings(rag_top_k=3, agent_max_steps=3, chunk_max_chars=60, chunk_overlap=0)
+SMALL_CHUNKS = make_settings(chunk_max_chars=60, chunk_overlap=0)
 
 
 async def test_document_lifecycle(session: AsyncSession) -> None:
@@ -595,7 +612,7 @@ async def test_upload_with_invalid_input_is_422_and_embeds_nothing(body: dict[st
 
 async def test_upload_over_the_size_limit_is_413_and_embeds_nothing() -> None:
     embedder = RecordingEmbedder()
-    small = Settings(max_request_bytes=1000)
+    small = make_settings(max_request_bytes=1000)
     async with api_client(settings=small, embed_documents=embedder) as http:
         response = await http.post("/documents", json={"title": "Big", "text": "a" * 5000})
 
