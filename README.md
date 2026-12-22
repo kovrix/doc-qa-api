@@ -16,6 +16,10 @@ Settings (env or `.env`): `DOC_QA_LLM_MODEL` (default `claude-haiku-5-5`), `DOC_
     docker compose up -d     # image pgvector/pgvector:1.0.0-pg17, bound to 127.0.0.1 only
     docker compose ps        # wait for "healthy"
 
+The engine uses `pool_pre_ping=True`: a pooled connection is tested before it is handed out, so a
+database that closes idle connections (Neon) does not fail the first request after a quiet period.
+It cannot help the first connection when the database is still waking up; that one has to wait.
+
 `DOC_QA_DATABASE_URL` (async URL, `postgresql+asyncpg://...`) is read by `Settings`; the
 `POSTGRES_*` variables are for docker compose. Keep the credentials in both in sync.
 
@@ -127,6 +131,33 @@ cited passage. In development the Vite proxy forwards `/api` to the backend, so 
     uv run fastapi dev src/doc_qa_api/api.py      # backend, :8000
     cd web && npm install && npm run dev            # UI, :5173
     uv run python scratch/demo_server.py            # optional: fake model and embeddings, no keys
+
+### One service: the API serves the built UI
+For a deployment the API process serves the web UI itself: one domain, no CORS, and the client IP
+the rate limits see is the real one.
+
+    cd web && npm ci && npm run build && cd ..                  # builds web/dist
+    DOC_QA_FRONTEND_DIR=web/dist uv run uvicorn doc_qa_api.api:app --host 0.0.0.0 --port 8000
+
+- The files are served by FastAPI's `app.frontend("/", directory=...)`, which registers them as
+  low-priority routes: the API keeps its root paths (`/documents`, `/ask`, `/health`) and a route
+  always wins over a file of the same name. There is no SPA fallback (this UI has no client-side
+  routes), so an unknown path is a 404, not `index.html` with a 200. The build calls those root
+  paths on its own origin (in development Vite uses `/api` through its proxy instead).
+- **Which files are public.** The access middleware would block the page that asks for the code,
+  so the public paths are exactly the files found in `DOC_QA_FRONTEND_DIR` at startup (no
+  directories, no hidden files). Every other path, a guess at a file included, still needs the
+  code; unknown paths answer 401, not 404. The bundle contains no secret: the code is typed by a
+  person, never built in.
+- **Caching.** `app.frontend` sets no `Cache-Control`, so a small middleware adds it: `assets/*`
+  have content hashes in their names and are sent `immutable` for a year; `index.html` and the
+  favicon are `no-cache`, so a new deploy shows up at once.
+- If `DOC_QA_FRONTEND_DIR` is set but has no `index.html` (the build step was skipped) the app
+  refuses to start instead of serving a blank page. Unset, it serves the API only.
+- On a platform set `DOC_QA_ENVIRONMENT=production`, `DOC_QA_ACCESS_CODE`, `DOC_QA_FRONTEND_DIR`,
+  `DOC_QA_DATABASE_URL`, `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`; run `alembic upgrade head` before
+  the first start, run one worker process (the limit counters are per process), and use
+  `/health` as the health check (it needs no code and touches nothing).
 
 `GET /documents/{id}` returns `{id, title, created_at, chunks, text}`. The text is rebuilt from the
 stored chunks (the original is not kept), so citation offsets are exact; whitespace-only stretches

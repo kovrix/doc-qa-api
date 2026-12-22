@@ -11,10 +11,16 @@
 2. `npm install`
 3. `npm run dev`: http://localhost:5173
 
-Запити йдуть на `/api/...` того самого origin, а `server.proxy` у `vite.config.ts` пересилає їх на
-бекенд, зрізаючи префікс `/api`. Тому CORS на бекенді не потрібен. Куди пересилати:
-`API_PROXY_TARGET` (за замовчуванням `http://127.0.0.1:8000`). Для збірки без проксі задайте
-`VITE_API_URL` (див. `.env.example`).
+У dev запити йдуть на `/api/...` того самого origin, а `server.proxy` у `vite.config.ts` пересилає
+їх на бекенд, зрізаючи префікс `/api`. Тому CORS не потрібен. Куди пересилати: `API_PROXY_TARGET`
+(за замовчуванням `http://127.0.0.1:8000`).
+
+### Збірка віддається самим FastAPI
+
+`npm run build` кладе все в `dist/`, а бекенд з `DOC_QA_FRONTEND_DIR=web/dist` віддає ці файли сам
+(див. кореневий README): один сервіс, один домен, CORS не потрібен. Збірка звертається до
+кореневих шляхів API (`/documents`, `/ask`) того самого origin, без префікса `/api`. `VITE_API_URL`
+потрібен лише якщо фронтенд лежить на іншому хості (тоді на бекенді потрібен CORS).
 
 ### Код доступу
 
@@ -35,7 +41,8 @@
 | Команда | Що робить |
 |---|---|
 | `npm run dev` | dev-сервер |
-| `npm run build` | `tsc -b` і збірка |
+| `npm run build` | `tsc -b` і збірка в `dist/` |
+| `npm run preview` | перегляд збірки; проксує `/documents`, `/ask`, `/health` на бекенд |
 | `npm run lint` | ESLint |
 | `npm test` | Vitest: SSE, стан запиту, повідомлення, підсвічування (без DOM) |
 

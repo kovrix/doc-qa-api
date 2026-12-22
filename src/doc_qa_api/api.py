@@ -49,6 +49,7 @@ from doc_qa_api.chunking import join_chunks
 from doc_qa_api.config import Settings, get_settings
 from doc_qa_api.db import make_engine
 from doc_qa_api.embeddings import EmbeddingError, EmbeddingRateLimitError
+from doc_qa_api.frontend import FrontendCacheMiddleware, public_paths, resolve_frontend_dir
 from doc_qa_api.ingest import Embedder, embed_documents, ingest_document
 from doc_qa_api.llm import (
     LLMError,
@@ -416,13 +417,24 @@ def create_app(settings: Settings | None = None, *, clock: Clock = time.time) ->
         redoc_url=None if production else "/redoc",
         openapi_url=None if production else "/openapi.json",
     )
+    frontend = resolve_frontend_dir(settings)  # raises if configured but not built
     public = frozenset({HEALTH_PATH}) if production else frozenset({HEALTH_PATH}) | DOCS_PATHS
+    files = public_paths(frontend) if frontend is not None else frozenset[str]()
+    public |= files  # the page that asks for the code must load without it
     app.add_middleware(AccessMiddleware, code=configured_code(settings), public_paths=public)
     app.state.settings = settings
     app.state.limits = Limits.from_settings(settings, clock)
     app.add_exception_handler(RateLimited, rate_limited_handler)
     app.include_router(public_router)
     app.include_router(router)
+    if frontend is not None:
+        # Low-priority routes: every API route wins over a file of the same name. No fallback:
+        # this UI has no client-side routes, and serving index.html for an unknown path would turn
+        # a mistyped URL into a 200 page. The directory was already checked by
+        # resolve_frontend_dir; check_dir=True also makes app.frontend's own check unconditional
+        # (its "auto" skips it when FASTAPI_ENV=development).
+        app.frontend("/", directory=frontend, fallback=None, check_dir=True)
+        app.add_middleware(FrontendCacheMiddleware, paths=files)
     return app
 
 

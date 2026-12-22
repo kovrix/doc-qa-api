@@ -17,4 +17,9 @@ def make_engine(settings: Settings | None = None) -> AsyncEngine:
         settings.database_url.get_secret_value(),
         pool_size=settings.db_pool_size,
         echo=settings.db_echo,
+        # Test a pooled connection with a cheap ping before handing it out. A serverless database
+        # (Neon) closes idle connections, and without this the first request after a quiet period
+        # fails on a dead one. It does not help the very first connection if the database is
+        # still waking up: that one has to wait for it.
+        pool_pre_ping=True,
     )

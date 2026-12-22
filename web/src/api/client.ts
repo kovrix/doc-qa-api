@@ -1,8 +1,14 @@
 import { codeStore } from './accessCode'
 import type { FieldError } from './types'
 
-/** За замовчуванням /api: у dev цей префікс пересилає на бекенд проксі Vite (CORS не потрібен). */
-export const API_URL: string = import.meta.env.VITE_API_URL ?? '/api'
+/**
+ * Куди слати запити.
+ * - dev: `/api`, цей префікс пересилає на бекенд проксі Vite (див. vite.config.ts), CORS не потрібен;
+ * - збірка: порожній рядок, тобто той самий origin і кореневі шляхи (/documents, /ask): сторінку
+ *   віддає сам FastAPI (DOC_QA_FRONTEND_DIR), тож API з нею на одному домені;
+ * - VITE_API_URL перевизначає обидва (фронтенд на окремому хості: тоді потрібен CORS на бекенді).
+ */
+export const API_URL: string = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? '/api' : '')
 
 export type ErrorDetail = string | FieldError[] | null
 

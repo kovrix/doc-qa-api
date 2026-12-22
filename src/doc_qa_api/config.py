@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -50,6 +51,11 @@ class Settings(BaseSettings):
     # Cyrillic text takes 2+ bytes per character in UTF-8, so 500 kB is roughly 250k characters,
     # i.e. a few hundred chunks (and Voyage requests) per upload.
     max_request_bytes: int = 500_000
+
+    # Directory with the built web UI (web/dist) to serve from this process, relative to where the
+    # server is started. Unset: API only (in development Vite serves the UI). Set but not built:
+    # the app refuses to start.
+    frontend_dir: Path | None = None
 
     # --- Protection against strangers spending your money (see security.py) ---
     # "production" refuses to start without a strong access code instead of opening to everyone.
