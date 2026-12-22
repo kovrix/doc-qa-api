@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest'
+import { ApiError } from '../api/client'
+import type { FieldError } from '../api/types'
+import { describeError, describeStreamError } from './describeError'
+
+function validation(...errors: Partial<FieldError>[]): ApiError {
+  return new ApiError(
+    422,
+    errors.map((e) => ({ type: 'string_too_short', loc: ['body', 'title'], msg: '', ...e })),
+  )
+}
+
+describe('describeError', () => {
+  it('не ApiError це загальне повідомлення', () => {
+    expect(describeError(new Error('boom'))).toBe('Щось пішло не так. Спробуйте ще раз.')
+  })
+
+  it.each([
+    [0, "Немає зв'язку"],
+    [404, 'Такого документа вже немає'],
+    [413, 'Текст завеликий'],
+    [502, 'Документ не збережено'],
+    [503, 'перевантажений'],
+    [500, 'Помилка на сервері'],
+  ])('статус %s', (status, fragment) => {
+    expect(describeError(new ApiError(status))).toContain(fragment)
+  })
+
+  it('невідомий 4xx додає код', () => {
+    expect(describeError(new ApiError(418))).toContain('(код 418)')
+  })
+
+  it('422 без деталей просить перевірити дані', () => {
+    expect(describeError(new ApiError(422))).toBe('Перевірте введені дані.')
+  })
+
+  it('422: порожнє поле називає по-людськи', () => {
+    const error = validation({ type: 'string_too_short', loc: ['body', 'question'], ctx: { min_length: 1 } })
+    expect(describeError(error)).toBe('Поле «Питання» не може бути порожнім.')
+  })
+
+  it('422: надто довге поле каже межу', () => {
+    const error = validation({ type: 'string_too_long', loc: ['body', 'title'], ctx: { max_length: 200 } })
+    expect(describeError(error)).toBe('Поле «Назва» занадто довге (максимум 200).')
+  })
+
+  it('422: текст із самих пробілів (value_error) теж зрозумілий', () => {
+    const error = validation({ type: 'value_error', loc: ['body', 'text'] })
+    expect(describeError(error)).toBe('Поле «Текст» не може бути порожнім.')
+  })
+
+  it('422: відсутнє поле', () => {
+    expect(describeError(validation({ type: 'missing', loc: ['body', 'text'] }))).toBe(
+      "Поле «Текст»: обов'язкове.",
+    )
+  })
+
+  it('422: невідоме поле й тип не ламають повідомлення', () => {
+    const error = validation({ type: 'int_parsing', loc: ['body', 'other'] })
+    expect(describeError(error)).toBe('Значення: некоректне значення.')
+  })
+
+  it('422: бере першу з кількох помилок', () => {
+    const error = validation({ loc: ['body', 'title'], ctx: { min_length: 1 } }, { loc: ['body', 'text'] })
+    expect(describeError(error)).toContain('«Назва»')
+  })
+})
+
+describe('describeStreamError', () => {
+  it.each([
+    ['llm_rate_limited', 'перевантажена'],
+    ['llm_refused', 'відмовилась'],
+    ['llm_truncated', 'обірвалась'],
+    ['llm_invalid_output', 'непридатному'],
+    ['llm_unavailable', 'недоступна'],
+    ['internal_error', 'помилка'],
+  ])('код %s', (code, fragment) => {
+    expect(describeStreamError(code, 'english text')).toContain(fragment)
+  })
+
+  it('невідомий код: текст сервера, а якщо його нема, загальне повідомлення', () => {
+    expect(describeStreamError('new_code', 'Something new')).toBe('Something new')
+    expect(describeStreamError('new_code', '')).toBe('Щось пішло не так. Спробуйте ще раз.')
+  })
+})
