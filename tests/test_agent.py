@@ -16,6 +16,10 @@ from doc_qa_api.agent import (
     SUBMIT_TOOL,
     SYSTEM_PROMPT,
     TOOLS,
+    AgentEvent,
+    AnswerRejected,
+    SearchFinished,
+    StepStarted,
     _inline_refs,  # pyright: ignore[reportPrivateUsage]
     run_agent,
 )
@@ -598,3 +602,51 @@ async def test_agent_document_scope_on_real_search(session: AsyncSession) -> Non
     assert result.status == "answered"
     assert {h.chunk.document_id for s in result.searches for h in s.hits} == {a.id}
     assert len(result.tool_errors) == 1 and "restricted" in result.tool_errors[0]
+
+
+# --- progress events (on_event) ----------------------------------------------------------------
+
+
+async def test_progress_events_follow_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = FakeClient(reply(search_call("c1", "capital")), reply(submit_call("s1", GOOD)))
+    deps = Deps([hit(11, PARIS)])
+    events: list[AgentEvent] = []
+
+    result = await run(client, deps, monkeypatch, on_event=events.append)
+
+    assert result.status == "answered"
+    assert events == [StepStarted(1, 4), SearchFinished(1, result.searches[0]), StepStarted(2, 4)]
+    assert result.searches[0].hits[0].chunk.id == 11  # the event carries what the model saw
+
+
+async def test_a_rejected_draft_is_reported_before_the_next_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    invented = answer(True, (99, "Nothing like this"), text="made up")
+    client = FakeClient(reply(submit_call("s1", invented)), reply(submit_call("s2", NOT_THERE)))
+    events: list[AgentEvent] = []
+
+    result = await run(client, Deps(), monkeypatch, on_event=events.append)
+
+    assert result.status == "not_found"
+    assert events == [
+        StepStarted(1, 4),
+        AnswerRejected(1, ["cites chunk 99, which was not provided"]),
+        StepStarted(2, 4),
+    ]
+
+
+async def test_a_failed_search_emits_no_search_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = FakeClient(reply(search_call("c1", "q")), reply(submit_call("s1", NOT_THERE)))
+    deps = Deps(embed_error=EmbeddingConnectionError("offline"))
+    events: list[AgentEvent] = []
+
+    await run(client, deps, monkeypatch, on_event=events.append)
+
+    assert events == [StepStarted(1, 4), StepStarted(2, 4)]
+
+
+async def test_the_run_works_without_an_event_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = FakeClient(reply(submit_call("s1", GREETING_REPLY)))
+    result = await run(client, Deps(), monkeypatch)  # on_event defaults to None
+    assert result.steps == 1

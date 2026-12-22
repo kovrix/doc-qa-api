@@ -120,6 +120,36 @@ class SearchCall:
 
 
 @dataclass(frozen=True)
+class StepStarted:
+    """The model is about to be called (its step counts from 1)."""
+
+    step: int
+    max_steps: int
+
+
+@dataclass(frozen=True)
+class SearchFinished:
+    """A search_documents call ran; `call.hits` are the chunks the model received."""
+
+    step: int
+    call: SearchCall
+
+
+@dataclass(frozen=True)
+class AnswerRejected:
+    """A submit_answer draft failed verification (the model may still get another step)."""
+
+    step: int
+    problems: list[str]
+
+
+AgentEvent = StepStarted | SearchFinished | AnswerRejected
+# Called synchronously on the event-loop thread as the run progresses: it must not block.
+# Exceptions it raises propagate out of run_agent (it is the caller's code).
+EventHandler = Callable[[AgentEvent], None]
+
+
+@dataclass(frozen=True)
 class AgentResult:
     answer: Answer  # verified; empty with found=False unless status == "answered"
     status: Literal["answered", "not_found", "unverified", "step_limit"]
@@ -157,12 +187,15 @@ async def run_agent(
     embed_query: QueryEmbedder = default_embed_query,
     client: anthropic.Anthropic | None = None,
     settings: Settings | None = None,
+    on_event: EventHandler | None = None,
 ) -> AgentResult:
     """Answer `question`, letting the model decide whether and how often to search.
 
     `document_id` scopes every search (the model cannot widen it). `embed_query` and `client`
     are injectable. Provider errors (LLMError) propagate; a failing embedder is reported to the
     model as an is_error tool result instead, because the model can still answer without it.
+    `on_event` receives progress events (the agent knows nothing about who listens: a log, a
+    queue behind an SSE stream, a test); the final outcome is the return value.
     """
     if not question.strip():
         raise ValueError("question is empty")
@@ -180,6 +213,10 @@ async def run_agent(
     rejected: Answer | None = None
     nudged = False
     step = 0
+
+    def emit(event: AgentEvent) -> None:
+        if on_event is not None:
+            on_event(event)
 
     def error(call_id: str, text: str) -> dict[str, Any]:
         tool_errors.append(text)
@@ -202,11 +239,14 @@ async def run_agent(
         hits = await search(
             session, vector, k=settings.rag_top_k, document_id=scope, settings=settings
         )
-        searches.append(SearchCall(args.query, scope, hits))
+        finished = SearchCall(args.query, scope, hits)
+        searches.append(finished)
+        emit(SearchFinished(step, finished))
         provided.update({h.chunk.id: h.chunk.text for h in hits})
         return _result_block(call_id, format_chunks(hits) if hits else "No matching chunks found.")
 
     for step in range(1, max_steps + 1):
+        emit(StepStarted(step, max_steps))
         message = await asyncio.to_thread(
             create_with_tools,
             messages,
@@ -252,6 +292,7 @@ async def run_agent(
                     status = "answered" if draft.found else "not_found"
                     return AgentResult(draft, status, step, searches, tool_errors, usages, [], None)
                 rejected = draft
+                emit(AnswerRejected(step, problems))
                 listed = "; ".join(problems)
                 results.append(
                     error(

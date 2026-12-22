@@ -10,6 +10,7 @@ with an empty answer (the rejected draft is kept in the result for diagnostics o
 """
 
 import asyncio
+import re
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -107,6 +108,25 @@ def verify_citations(answer: Answer, chunks: Mapping[int, str]) -> list[str]:
         elif quote not in normalized[c.chunk_id] and quote not in rendered[c.chunk_id]:
             problems.append(f"quote {c.quote[:60]!r} is not in chunk {c.chunk_id}")
     return problems
+
+
+def locate_quote(text: str, quote: str) -> tuple[int, int] | None:
+    """Where `quote` sits in `text`, as a half-open (start, end) span; None if it cannot be found.
+
+    verify_citations accepts a quote that differs from the chunk in whitespace (line wrapping),
+    in Unicode normalisation, or in the escaped closing tag shown to the model. Exact matching
+    and a whitespace-tolerant match cover the first and last case; a quote that only matches after
+    NFC normalisation has no reliable offset in the raw text, so the caller must fall back.
+    """
+    quote = quote.replace("<\\/chunk", "</chunk")  # undo _render
+    if not quote.strip():
+        return None
+    start = text.find(quote)
+    if start >= 0:
+        return start, start + len(quote)
+    pattern = r"\s+".join(re.escape(word) for word in quote.split())
+    match = re.search(pattern, text)
+    return (match.start(), match.end()) if match else None
 
 
 def _reminder(problems: list[str]) -> str:

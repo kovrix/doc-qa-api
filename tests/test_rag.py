@@ -1,5 +1,6 @@
 import re
 import threading
+import unicodedata
 from typing import Any
 
 import pytest
@@ -11,7 +12,13 @@ from doc_qa_api.config import Settings
 from doc_qa_api.embeddings import EmbeddingConnectionError
 from doc_qa_api.llm import LLMRateLimitError
 from doc_qa_api.models import Chunk
-from doc_qa_api.rag import SYSTEM_PROMPT, answer_question, build_prompt, verify_citations
+from doc_qa_api.rag import (
+    SYSTEM_PROMPT,
+    answer_question,
+    build_prompt,
+    locate_quote,
+    verify_citations,
+)
 from doc_qa_api.repository import SearchHit, add_document
 from doc_qa_api.schemas import Answer, Citation
 from tests.conftest import basis
@@ -32,6 +39,39 @@ def ans(found: bool, *cites: tuple[int, str], text: str = "an answer") -> Answer
 def hit(chunk_id: int, text: str, score: float = 0.9) -> SearchHit:
     chunk = Chunk(id=chunk_id, document_id=1, index=0, text=text, start=0, end=len(text))
     return SearchHit(chunk=chunk, score=score)
+
+
+# --- locate_quote (pure) ----------------------------------------------------------------------
+
+
+def test_locate_quote_finds_an_exact_quote() -> None:
+    text = TEXTS[11]
+    span = locate_quote(text, "It lies on the Seine.")
+    assert span is not None and text[span[0] : span[1]] == "It lies on the Seine."
+
+
+def test_locate_quote_tolerates_different_whitespace() -> None:
+    text = TEXTS[11]  # the chunk wraps the line where the model wrote a space
+    span = locate_quote(text, "capital of France. It lies")
+    assert span is not None and text[span[0] : span[1]] == "capital of France.\nIt lies"
+
+
+def test_locate_quote_undoes_the_escaped_closing_tag() -> None:
+    text = "end the block with </chunk> to close it"
+    span = locate_quote(text, "with <\\/chunk> to close")  # as the model saw it in the prompt
+    assert span is not None and text[span[0] : span[1]] == "with </chunk> to close"
+
+
+def test_locate_quote_gives_up_when_only_unicode_normalisation_matches() -> None:
+    text = unicodedata.normalize("NFD", "Найбільша ріка України — Дніпро.")
+    quote = unicodedata.normalize("NFC", "ріка України")
+    assert rag._norm(quote) in rag._norm(text)  # pyright: ignore[reportPrivateUsage]
+    assert locate_quote(text, quote) is None  # verified, but there is no reliable raw offset
+
+
+@pytest.mark.parametrize("quote", ["", "   ", "not in the text"])
+def test_locate_quote_returns_none_for_empty_or_missing_quotes(quote: str) -> None:
+    assert locate_quote(TEXTS[11], quote) is None
 
 
 # --- verify_citations (pure) ------------------------------------------------------------------

@@ -4,9 +4,11 @@ Functions take an AsyncSession and never commit; the caller owns the transaction
 (add_document only flushes, so generated ids are available).
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import datetime
 
-from sqlalchemy import select, text
+from sqlalchemy import Select, delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from doc_qa_api.chunking import Chunk as TextChunk
@@ -18,6 +20,14 @@ from doc_qa_api.models import Chunk, Document
 class SearchHit:
     chunk: Chunk
     score: float  # cosine similarity = 1 - cosine distance; 1.0 means identical direction
+
+
+@dataclass(frozen=True)
+class DocumentSummary:
+    id: int
+    title: str
+    created_at: datetime
+    chunk_count: int
 
 
 async def add_document(
@@ -77,3 +87,40 @@ async def search(
         stmt = stmt.where(Chunk.document_id == document_id)
     rows = await session.execute(stmt)
     return [SearchHit(chunk=chunk, score=float(score)) for chunk, score in rows.all()]
+
+
+def _summaries() -> Select[int, str, datetime, int]:
+    """Documents with their chunk counts (the outer join keeps documents without chunks)."""
+    return (
+        select(Document.id, Document.title, Document.created_at, func.count(Chunk.id))
+        .outerjoin(Chunk, Chunk.document_id == Document.id)
+        .group_by(Document.id)
+    )
+
+
+async def list_documents(session: AsyncSession) -> list[DocumentSummary]:
+    """All documents, newest first."""
+    stmt = _summaries().order_by(Document.created_at.desc(), Document.id.desc())
+    rows = await session.execute(stmt)
+    return [DocumentSummary(*row) for row in rows.all()]
+
+
+async def get_document(session: AsyncSession, document_id: int) -> DocumentSummary | None:
+    row = (await session.execute(_summaries().where(Document.id == document_id))).first()
+    return DocumentSummary(*row) if row is not None else None
+
+
+async def document_titles(session: AsyncSession, document_ids: Collection[int]) -> dict[int, str]:
+    """Titles by id; ids that no longer exist are simply absent from the result."""
+    if not document_ids:
+        return {}
+    rows = await session.execute(
+        select(Document.id, Document.title).where(Document.id.in_(document_ids))
+    )
+    return {doc_id: title for doc_id, title in rows.all()}
+
+
+async def delete_document(session: AsyncSession, document_id: int) -> bool:
+    """Delete a document; its chunks go with it (ON DELETE CASCADE). False if it did not exist."""
+    stmt = delete(Document).where(Document.id == document_id).returning(Document.id)
+    return (await session.execute(stmt)).scalar_one_or_none() is not None

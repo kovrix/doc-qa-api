@@ -5,7 +5,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from doc_qa_api.chunking import Chunk as TextChunk
 from doc_qa_api.config import Settings
 from doc_qa_api.models import Chunk
-from doc_qa_api.repository import add_document, search
+from doc_qa_api.repository import (
+    add_document,
+    delete_document,
+    document_titles,
+    get_document,
+    list_documents,
+    search,
+)
 from tests.conftest import basis
 
 pytestmark = pytest.mark.integration
@@ -270,3 +277,55 @@ async def test_search_ef_search_is_discarded_at_transaction_end(session: AsyncSe
     await search(session, basis(0), k=1, settings=Settings(hnsw_ef_search=77))
     await nested.rollback()
     assert await session.scalar(text("show hnsw.ef_search")) == "40"
+
+
+# --- document listing, lookup and deletion -----------------------------------------------------
+
+
+async def test_list_documents_counts_chunks_newest_first(session: AsyncSession) -> None:
+    await session.execute(text("delete from documents"))
+    first = await add_document(session, "First", text_chunks(3), [basis(0), basis(1), basis(2)])
+    empty = await add_document(session, "Empty", [], [])
+    last = await add_document(session, "Last", text_chunks(1), [basis(3)])
+
+    listing = await list_documents(session)
+
+    # created_at is the transaction start in this test, so the id breaks the tie: newest first
+    assert [(d.id, d.title, d.chunk_count) for d in listing] == [
+        (last.id, "Last", 1),
+        (empty.id, "Empty", 0),
+        (first.id, "First", 3),
+    ]
+    assert listing[0].created_at is not None
+
+
+async def test_get_document_returns_a_summary_or_none(session: AsyncSession) -> None:
+    doc = await add_document(session, "One", text_chunks(2), [basis(0), basis(1)])
+    summary = await get_document(session, doc.id)
+    assert summary is not None
+    assert (summary.id, summary.title, summary.chunk_count) == (doc.id, "One", 2)
+    assert await get_document(session, doc.id + 1_000_000) is None
+
+
+async def test_delete_document_cascades_to_chunks_and_reports_missing(
+    session: AsyncSession,
+) -> None:
+    keep = await add_document(session, "Keep", text_chunks(1), [basis(0)])
+    gone = await add_document(session, "Gone", text_chunks(2), [basis(1), basis(2)])
+
+    assert await delete_document(session, gone.id) is True
+    assert await delete_document(session, gone.id) is False  # already deleted
+
+    left = (await session.scalars(select(Chunk.document_id))).all()
+    assert set(left) == {keep.id}
+    assert await get_document(session, gone.id) is None
+
+
+async def test_document_titles_maps_ids_and_skips_unknown_ones(session: AsyncSession) -> None:
+    a = await add_document(session, "Alpha", [], [])
+    b = await add_document(session, "Beta", [], [])
+    assert await document_titles(session, {a.id, b.id, b.id + 1_000_000}) == {
+        a.id: "Alpha",
+        b.id: "Beta",
+    }
+    assert await document_titles(session, set()) == {}

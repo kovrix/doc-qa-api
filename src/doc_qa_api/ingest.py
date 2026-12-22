@@ -16,7 +16,7 @@ from doc_qa_api.repository import add_document
 # Texts in, vectors out (same order). Blocking, like embed_texts; tests pass a fake.
 Embedder = Callable[[list[str]], EmbeddingResult]
 
-_embed_documents: Embedder = partial(embed_texts, input_type="document")
+embed_documents: Embedder = partial(embed_texts, input_type="document")
 
 
 async def ingest_document(
@@ -24,7 +24,7 @@ async def ingest_document(
     title: str,
     text: str,
     *,
-    embed: Embedder = _embed_documents,
+    embed: Embedder = embed_documents,
     settings: Settings | None = None,
 ) -> Document:
     """Chunk `text`, embed the chunks and store everything. The caller commits.

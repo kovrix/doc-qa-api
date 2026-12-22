@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     # Higher = better recall, slower. search() sets it explicitly for every query.
     hnsw_ef_search: int = 40
 
+    # HTTP API: largest request body accepted, in bytes (answered with 413 before parsing).
+    # Cyrillic text takes 2+ bytes per character in UTF-8, so 500 kB is roughly 250k characters,
+    # i.e. a few hundred chunks (and Voyage requests) per upload.
+    max_request_bytes: int = 500_000
+
 
 @lru_cache
 def get_settings() -> Settings:
