@@ -1,0 +1,30 @@
+# The build context is what `docker build` sends and COPY can reach. Keep secrets and local
+# state out of it: an image is easy to push or share, and what is in a layer stays there.
+
+# --- secrets and local settings: never in the image -----------------------------------------------
+.env
+**/.env
+**/.env.*
+.claude/
+
+# --- version control -------------------------------------------------------------------------------
+.git/
+.gitignore
+
+# --- Python local state ----------------------------------------------------------------------------
+.venv/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# --- the web UI is built inside the image ----------------------------------------------------------
+**/node_modules/
+web/dist/
+
+# --- not part of the runtime -----------------------------------------------------------------------
+scratch/
+tests/
+docker-compose.yml
+Dockerfile
+.dockerignore

@@ -123,6 +123,44 @@ Things to know:
   frontend build, where everyone could read it). Like any token in the browser, a script injected
   into the page could read it.
 
+## Docker
+One image holds the API and the built web UI (a single service, one origin, no CORS).
+
+    docker build -t doc-qa-api .
+    docker run --rm -p 8000:8000 \
+      -e DOC_QA_DATABASE_URL=... -e DOC_QA_ACCESS_CODE=... \
+      -e ANTHROPIC_API_KEY=... -e VOYAGE_API_KEY=... doc-qa-api
+
+- **Two stages.** `node:24-slim` runs `npm ci && npm run build` (with `VITE_API_URL` unset, so the
+  UI calls `/documents` and `/ask` on its own origin); `python:3.14-slim` runs
+  `uv sync --frozen --no-dev --no-editable` and takes the finished `web/dist`. The project is
+  installed into `.venv`, the process runs as an unprivileged user (uid 10001).
+- **Production by default.** The image sets `DOC_QA_ENVIRONMENT=production` and
+  `DOC_QA_FRONTEND_DIR=web/dist`, so a forgotten variable cannot open the API: without a strong
+  `DOC_QA_ACCESS_CODE` the container exits with code 1 within a second, before it touches the
+  database. No secret is baked in: everything comes from the environment at run time.
+- **`docker/start.sh`** (the start command): 1. check the settings; 2. `alembic upgrade head`,
+  retried up to `MIGRATION_ATTEMPTS` times (default 5, `MIGRATION_RETRY_SECONDS` apart, default 5)
+  because a serverless database may still be waking up; 3. `exec uvicorn` on `0.0.0.0:$PORT`
+  (default 8000; a platform sets its own). **One process, no `--workers`**: the limit counters live
+  in memory. `docker stop` ends it cleanly in about a second.
+- **`.dockerignore`** keeps `.env`, `.git`, `.claude/`, `scratch/`, `tests/`, `node_modules` and local
+  caches out of the build context. `README.md` must stay in it: `pyproject.toml` names it and `uv`
+  reads it when it builds the project. `tests/test_docker_files.py` guards all of this.
+- `HEALTHCHECK` calls `/health`, which needs no code and touches nothing.
+
+Deploying (Render Web Service from the repository with the Docker runtime, health check path
+`/health`; database on Neon):
+- **Neon URL:** `postgresql+asyncpg://USER:PASSWORD@HOST/DB?ssl=require`: asyncpg understands
+  `ssl=require`, not `sslmode=require`. Use the direct host, not the `-pooler` one.
+- **Environment (the panel, never the chat or the repository):** `DOC_QA_DATABASE_URL`,
+  `DOC_QA_ACCESS_CODE`, `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, and
+  `DOC_QA_CLIENT_IP_HEADER=cf-connecting-ip` only if the traffic really passes through a proxy that
+  sets that header (see the protection section). Use a dedicated Anthropic key with a spending
+  limit in the Console.
+- Run a single instance. The first request after the service wakes is slow, and waking resets the
+  limit counters.
+
 ## Web UI
 React + Vite + TypeScript in `web/` (see `web/README.md`): documents with upload and delete, a
 question box with live progress, answers with citations, and a document viewer that highlights the
