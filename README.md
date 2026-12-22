@@ -19,6 +19,38 @@ Settings (env or `.env`): `DOC_QA_LLM_MODEL` (default `claude-haiku-5-5`), `DOC_
 `DOC_QA_DATABASE_URL` (async URL, `postgresql+asyncpg://...`) is read by `Settings`; the
 `POSTGRES_*` variables are for docker compose. Keep the credentials in both in sync.
 
+## HTTP API
+    uv run fastapi dev src/doc_qa_api/api.py     # http://127.0.0.1:8000, docs at /docs
+
+One engine and one Anthropic client are created at startup and closed on shutdown; credentials
+as in Setup, plus the database from the section above.
+
+| Request | Result |
+|---|---|
+| `POST /documents` `{"title", "text"}` | 201 with `{id, title, created_at, chunks}`; 422 on a blank title or text, 413 above `DOC_QA_MAX_REQUEST_BYTES` (default 500000), 502/503 if the embedding provider fails (nothing is stored) |
+| `GET /documents` | the documents, newest first, with chunk counts |
+| `DELETE /documents/{id}` | 204 (its chunks go with it); 404 if unknown |
+| `POST /ask` `{"question", "document_id"?}` | `text/event-stream`; 422 on an empty question, 404 on an unknown `document_id` (both before the stream starts) |
+
+`POST /ask` streams these events; the last one is always `done`. Try it with
+`curl -N localhost:8000/ask -H 'content-type: application/json' -d '{"question": "..."}'`.
+
+| Event | Data |
+|---|---|
+| `step` | `{step, max_steps}`: the model is being called |
+| `search` | `{step, query, document_id, hits: [{chunk_id, document_id, score}]}`: what the model received |
+| `rejected` | `{step, problems}`: a draft answer failed citation verification (the agent may retry) |
+| `answer` | `{status, found, answer, citations, steps, searches}` with `status` one of `answered`, `not_found`, `unverified`, `step_limit`; empty `answer` unless answered or not found |
+| `error` | `{code, message}`: a model failure ended the run. The HTTP status is already 200 by then; details stay in the server log |
+| `done` | `{}` |
+
+Each citation is `{document_id, document_title, chunk_id, quote, start, end}`: `start`/`end` are a
+half-open character span in the text **as it was uploaded**, so `text[start:end] == quote` and a UI
+can highlight it. If a quote only matched after Unicode normalisation it has no exact offset: the
+span is then the whole chunk and `quote` is the model's wording.
+
+Closing the connection cancels the agent run; a model call already in flight still finishes.
+
 ## Search notes
 - Cosine distance (`<=>`) matches the HNSW index (`vector_cosine_ops`); score = 1 - distance.
 - While the corpus is small, Postgres uses a sequential scan (exact), and a filter by document
