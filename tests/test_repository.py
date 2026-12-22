@@ -10,6 +10,7 @@ from doc_qa_api.repository import (
     delete_document,
     document_titles,
     get_document,
+    get_document_chunks,
     has_chunks,
     list_documents,
     search,
@@ -341,3 +342,16 @@ async def test_has_chunks_looks_anywhere_or_inside_one_document(session: AsyncSe
     assert await has_chunks(session, full.id) is True
     assert await has_chunks(session, empty.id) is False
     assert await has_chunks(session, full.id + 1_000_000) is False
+
+
+async def test_get_document_chunks_returns_them_in_order_without_embeddings(
+    session: AsyncSession,
+) -> None:
+    doc = await add_document(session, "Doc", text_chunks(3), [basis(2), basis(0), basis(1)])
+    other = await add_document(session, "Other", text_chunks(1), [basis(3)])
+
+    chunks = await get_document_chunks(session, doc.id)
+
+    assert chunks == text_chunks(3)  # in index order, not in vector or insertion order
+    assert await get_document_chunks(session, other.id) == text_chunks(1)
+    assert await get_document_chunks(session, doc.id + 1_000_000) == []

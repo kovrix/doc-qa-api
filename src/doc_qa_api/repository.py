@@ -110,6 +110,16 @@ async def get_document(session: AsyncSession, document_id: int) -> DocumentSumma
     return DocumentSummary(*row) if row is not None else None
 
 
+async def get_document_chunks(session: AsyncSession, document_id: int) -> list[TextChunk]:
+    """The stored chunks of a document in order, without their embeddings."""
+    stmt = (
+        select(Chunk.index, Chunk.text, Chunk.start, Chunk.end)
+        .where(Chunk.document_id == document_id)
+        .order_by(Chunk.index)
+    )
+    return [TextChunk(*row) for row in (await session.execute(stmt)).all()]
+
+
 async def has_chunks(session: AsyncSession, document_id: int | None = None) -> bool:
     """Whether there is anything to search: in one document, or anywhere when None."""
     stmt = select(Chunk.id).limit(1)

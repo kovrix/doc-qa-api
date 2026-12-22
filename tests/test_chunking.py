@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from doc_qa_api.chunking import Chunk, split_text
+from doc_qa_api.chunking import Chunk, join_chunks, split_text
 
 PARAGRAPHS = (
     "Перший абзац говорить про річку. Вона довга й повноводна.\n\n"
@@ -152,3 +152,50 @@ def test_random_texts_keep_all_invariants() -> None:
         assert_invariants(
             text, split_text(text, max_chars=max_chars, overlap=overlap), max_chars, overlap
         )
+
+
+# --- join_chunks: the inverse of split_text ------------------------------------------------------
+
+
+def test_join_chunks_of_nothing_is_empty() -> None:
+    assert join_chunks([]) == ""
+
+
+@pytest.mark.parametrize("max_chars", [7, 40, 120])
+@pytest.mark.parametrize("overlap", [0, 5])
+def test_join_chunks_restores_the_text_split_text_cut(max_chars: int, overlap: int) -> None:
+    chunks = split_text(PARAGRAPHS, max_chars=max_chars, overlap=min(overlap, max_chars - 1))
+    assert join_chunks(chunks) == PARAGRAPHS
+
+
+def test_join_chunks_does_not_depend_on_the_order_of_the_chunks() -> None:
+    chunks = split_text(PARAGRAPHS, max_chars=40, overlap=10)
+    assert join_chunks(reversed(chunks)) == PARAGRAPHS
+
+
+def test_join_chunks_restores_random_texts_exactly() -> None:
+    rng = random.Random(7)
+    alphabet = "аб ґ.!?\n\n ABC"
+    for _ in range(200):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 300)))
+        max_chars = rng.randint(1, 60)
+        chunks = split_text(text, max_chars=max_chars, overlap=rng.randint(0, max_chars - 1))
+        assert join_chunks(chunks) == text
+
+
+def test_join_chunks_fills_a_dropped_whitespace_chunk_with_spaces_of_the_same_length() -> None:
+    text = "First part.\n\n\n\n\n\nSecond part."
+    chunks = split_text(text, max_chars=11, overlap=0)
+    kept = [c for c in chunks if c.text.strip()]  # what ingestion stores
+    assert len(kept) < len(chunks)  # something was dropped
+
+    rebuilt = join_chunks(kept)
+
+    assert len(rebuilt) == len(text)  # so every stored offset still points at the same place
+    assert all(rebuilt[c.start : c.end] == c.text for c in kept)
+    assert rebuilt.split() == text.split()  # only whitespace differs
+
+
+def test_join_chunks_rejects_a_chunk_whose_span_and_text_disagree() -> None:
+    with pytest.raises(ValueError, match="chunk 0"):
+        join_chunks([Chunk(index=0, text="abc", start=0, end=5)])

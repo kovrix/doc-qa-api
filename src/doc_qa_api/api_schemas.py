@@ -51,6 +51,11 @@ class DocumentOut(BaseModel):
         )
 
 
+class DocumentDetail(DocumentOut):
+    # Rebuilt from the chunks: citation offsets (start/end) index exactly this text.
+    text: str
+
+
 class AskRequest(BaseModel):
     question: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)

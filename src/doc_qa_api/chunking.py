@@ -5,6 +5,7 @@ and the chunks together cover every character of the input.
 """
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 # A paragraph break is a blank line; trailing whitespace stays with the paragraph before it.
@@ -90,3 +91,23 @@ def _split_by(pattern: re.Pattern[str], text: str, start: int, end: int) -> list
     if pos < end:
         spans.append((pos, end))
     return spans
+
+
+def join_chunks(chunks: Iterable[Chunk]) -> str:
+    """Rebuild the text the chunks were cut from, so that ``text[c.start:c.end] == c.text``.
+
+    The database keeps chunks, not the original. They cover the text completely (see
+    split_text) except for whitespace-only chunks, which ingestion drops: those stretches have
+    no stored characters, so they come back as spaces of the same length. Offsets therefore
+    stay exact; only the kind of whitespace inside such a gap, and trailing whitespace after
+    the last chunk, can differ from what was uploaded.
+    """
+    ordered = sorted(chunks, key=lambda c: c.start)
+    out = [" "] * max((c.end for c in ordered), default=0)
+    for c in ordered:
+        if len(c.text) != c.end - c.start:
+            raise ValueError(
+                f"chunk {c.index} spans {c.end - c.start} characters but holds {len(c.text)}"
+            )
+        out[c.start : c.end] = c.text  # a str is iterated character by character
+    return "".join(out)

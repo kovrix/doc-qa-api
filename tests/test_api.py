@@ -519,6 +519,58 @@ async def test_document_lifecycle(session: AsyncSession) -> None:
     assert left == 1  # the deleted document's chunks went with it
 
 
+async def test_read_document_returns_the_text_it_was_uploaded_with(
+    session: AsyncSession,
+) -> None:
+    await session.execute(text("delete from documents"))
+    body = "Перший абзац про річку.\n\nDruhyi abzats. Third one, a bit longer than the rest.\n"
+    async with api_client(
+        session, settings=SMALL_CHUNKS, embed_documents=RecordingEmbedder()
+    ) as http:
+        created = (await http.post("/documents", json={"title": "Notes", "text": body})).json()
+        response = await http.get(f"/documents/{created['id']}")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": created["id"],
+        "title": "Notes",
+        "created_at": created["created_at"],
+        "chunks": created["chunks"],
+        "text": body,
+    }
+    assert created["chunks"] > 1  # it really was rebuilt from several overlapping-free chunks
+
+
+async def test_citation_offsets_from_ask_index_the_text_of_read_document(
+    session: AsyncSession, corpus: Corpus
+) -> None:
+    llm = FakeClient(
+        reply(search_call("c1", "capital of France")),
+        reply(submit_call("s1", answer(True, (corpus.paris_chunk_id, QUOTE), text="Paris."))),
+    )
+    async with api_client(session, llm=llm) as http:
+        stream = await http.post("/ask", json={"question": "Capital of France?"})
+        (citation,) = parse_sse(stream.text)[-2][1]["citations"]
+        document = (await http.get(f"/documents/{citation['document_id']}")).json()
+
+    # The whole point of the two endpoints together: a UI can highlight text[start:end].
+    assert document["text"][citation["start"] : citation["end"]] == citation["quote"] == QUOTE
+
+
+async def test_read_document_unknown_id_is_404(session: AsyncSession, corpus: Corpus) -> None:
+    async with api_client(session) as http:
+        response = await http.get("/documents/424242")
+    assert response.status_code == 404
+    assert "424242" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("document_id", ["0", "abc", str(2**40)])
+async def test_read_document_with_an_invalid_id_is_422(document_id: str) -> None:
+    async with api_client() as http:
+        response = await http.get(f"/documents/{document_id}")
+    assert response.status_code == 422
+
+
 @pytest.mark.parametrize(
     "body",
     [

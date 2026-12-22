@@ -29,6 +29,7 @@ as in Setup, plus the database from the section above.
 |---|---|
 | `POST /documents` `{"title", "text"}` | 201 with `{id, title, created_at, chunks}`; 422 on a blank title or text, 413 above `DOC_QA_MAX_REQUEST_BYTES` (default 500000), 502/503 if the embedding provider fails (nothing is stored) |
 | `GET /documents` | the documents, newest first, with chunk counts |
+| `GET /documents/{id}` | the document with its `text` (rebuilt from the chunks); 404 if unknown |
 | `DELETE /documents/{id}` | 204 (its chunks go with it); 404 if unknown |
 | `POST /ask` `{"question", "document_id"?}` | `text/event-stream`; 422 on an empty question, 404 on an unknown `document_id` (both before the stream starts) |
 
@@ -63,6 +64,19 @@ every search.
   ranking of rivers by length) that no citation covers. Treat the answer text as the model's
   words and the citations as the evidence it chose to show.
 - Sentence splitting is naive (abbreviations like "e.g." end a sentence), see `chunking.py`.
+
+## Web UI
+React + Vite + TypeScript in `web/` (see `web/README.md`): documents with upload and delete, a
+question box with live progress, answers with citations, and a document viewer that highlights the
+cited passage. In development the Vite proxy forwards `/api` to the backend, so no CORS setup.
+
+    uv run fastapi dev src/doc_qa_api/api.py      # backend, :8000
+    cd web && npm install && npm run dev            # UI, :5173
+    uv run python scratch/demo_server.py            # optional: fake model and embeddings, no keys
+
+`GET /documents/{id}` returns `{id, title, created_at, chunks, text}`. The text is rebuilt from the
+stored chunks (the original is not kept), so citation offsets are exact; whitespace-only stretches
+that ingestion dropped come back as spaces.
 
 ## Search notes
 - Cosine distance (`<=>`) matches the HNSW index (`vector_cosine_ops`); score = 1 - distance.

@@ -34,6 +34,7 @@ from doc_qa_api.api_schemas import (
     AskRequest,
     CitationData,
     DocumentCreate,
+    DocumentDetail,
     DocumentOut,
     DoneData,
     ErrorData,
@@ -42,6 +43,7 @@ from doc_qa_api.api_schemas import (
     SearchData,
     StepData,
 )
+from doc_qa_api.chunking import join_chunks
 from doc_qa_api.config import Settings, get_settings
 from doc_qa_api.db import make_engine
 from doc_qa_api.embeddings import EmbeddingError, EmbeddingRateLimitError
@@ -58,6 +60,7 @@ from doc_qa_api.repository import (
     delete_document,
     document_titles,
     get_document,
+    get_document_chunks,
     has_chunks,
     list_documents,
 )
@@ -145,6 +148,17 @@ async def create_document(
 @router.get("/documents")
 async def list_all_documents(session: SessionDep) -> list[DocumentOut]:
     return [DocumentOut.from_summary(s) for s in await list_documents(session)]
+
+
+@router.get("/documents/{document_id}")
+async def read_document(
+    document_id: Annotated[int, Path(ge=1, le=MAX_ID)], session: SessionDep
+) -> DocumentDetail:
+    summary = await get_document(session, document_id)
+    if summary is None:
+        raise HTTPException(status_code=404, detail=f"Document {document_id} not found")
+    text = join_chunks(await get_document_chunks(session, document_id))
+    return DocumentDetail(**DocumentOut.from_summary(summary).model_dump(), text=text)
 
 
 @router.delete("/documents/{document_id}", status_code=204)
