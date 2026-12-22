@@ -114,6 +114,12 @@ def test_the_image_is_production_by_default_and_runs_unprivileged() -> None:
     assert re.search(r"^USER app$", DOCKERFILE, flags=re.MULTILINE)
 
 
+def test_the_default_port_is_the_one_render_uses() -> None:
+    # Render's default PORT is 10000 and it looks for an EXPOSE; start.sh serves on $PORT anyway
+    assert re.search(r"^\s+PORT=10000$", DOCKERFILE, flags=re.MULTILINE)
+    assert re.search(r"^EXPOSE 10000$", DOCKERFILE, flags=re.MULTILINE)
+
+
 def test_no_secret_is_written_into_the_dockerfile() -> None:
     code = re.sub(r"#.*", "", DOCKERFILE)
     assert not re.search(r"(API_KEY|ACCESS_CODE|DATABASE_URL|PASSWORD)", code)

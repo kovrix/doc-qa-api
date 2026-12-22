@@ -38,15 +38,16 @@ COPY --from=web /web/dist ./web/dist
 
 # Production by default: without DOC_QA_ACCESS_CODE the container refuses to start, instead of
 # opening the API (and your API budget) to everyone because a variable was forgotten.
-# PORT is only a default: a platform such as Render sets its own.
+# PORT is only a default, and it is Render's own default (10000): start.sh serves on whatever PORT
+# says, so a platform that sets another one still works.
 ENV DOC_QA_ENVIRONMENT=production \
     DOC_QA_FRONTEND_DIR=web/dist \
-    PORT=8000
+    PORT=10000
 
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 USER app
 
-EXPOSE 8000
+EXPOSE 10000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request as u; u.urlopen('http://127.0.0.1:%s/health' % os.environ['PORT'], timeout=3)"]
 

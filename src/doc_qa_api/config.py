@@ -1,9 +1,14 @@
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from doc_qa_api.dburl import to_asyncpg_url
+
+log = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -13,7 +18,11 @@ class Settings(BaseSettings):
     (`ant auth login` profile or ANTHROPIC_API_KEY).
     """
 
-    model_config = SettingsConfigDict(env_prefix="DOC_QA_", env_file=".env", extra="ignore")
+    # hide_input_in_errors: a validation error must never print the offending value, which for
+    # database_url is a URL with a password
+    model_config = SettingsConfigDict(
+        env_prefix="DOC_QA_", env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     llm_model: str = "claude-haiku-5-5"
     # Haiku 5.5 thinks by default and thinking tokens count towards max_tokens,
@@ -75,6 +84,26 @@ class Settings(BaseSettings):
     rate_limit_upload_window_seconds: int = Field(default=3600, ge=1)
     # Questions per UTC day for the whole service, however many IPs or codes are in play.
     daily_ask_limit: int = Field(default=200, ge=1)
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _asyncpg_url(cls, value: object) -> object:
+        """Accept the URL as a provider shows it (Neon: postgresql://...?sslmode=require&
+        channel_binding=require) and turn it into the asyncpg form the driver needs, so that a
+        pasted connection string cannot break a deploy. A URL already in that form is unchanged,
+        and a blank value counts as unset."""
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
+        if not isinstance(raw, str):
+            return value
+        if not raw.strip():
+            return None
+        converted = to_asyncpg_url(raw)
+        if converted != raw.strip():
+            log.warning(
+                "DOC_QA_DATABASE_URL was not in the asyncpg form (driver, sslmode or "
+                "channel_binding): converted it. See scratch/check_database.py --convert."
+            )
+        return converted
 
 
 @lru_cache

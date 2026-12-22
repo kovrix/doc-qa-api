@@ -6,7 +6,7 @@
     uv sync
     ant auth login          # or: export ANTHROPIC_API_KEY=...  (never commit it)
 
-Embeddings use Voyage: `export VOYAGE_API_KEY=...` (key from dash.voyageai.com; not read from `.env` by the SDK).
+Embeddings use Voyage: `export VOYAGE_API_KEY=...` (key from dashboard.voyageai.com; not read from `.env` by the SDK).
 
 Settings (env or `.env`): `DOC_QA_LLM_MODEL` (default `claude-haiku-5-5`), `DOC_QA_LLM_MAX_TOKENS` (default 2048),
 `DOC_QA_EMBEDDING_MODEL` (`voyage-4-lite`), `DOC_QA_EMBEDDING_DIM` (1024), `DOC_QA_EMBEDDING_BATCH_SIZE` (128).
@@ -127,7 +127,7 @@ Things to know:
 One image holds the API and the built web UI (a single service, one origin, no CORS).
 
     docker build -t doc-qa-api .
-    docker run --rm -p 8000:8000 \
+    docker run --rm -p 8000:10000 \
       -e DOC_QA_DATABASE_URL=... -e DOC_QA_ACCESS_CODE=... \
       -e ANTHROPIC_API_KEY=... -e VOYAGE_API_KEY=... doc-qa-api
 
@@ -142,7 +142,7 @@ One image holds the API and the built web UI (a single service, one origin, no C
 - **`docker/start.sh`** (the start command): 1. check the settings; 2. `alembic upgrade head`,
   retried up to `MIGRATION_ATTEMPTS` times (default 5, `MIGRATION_RETRY_SECONDS` apart, default 5)
   because a serverless database may still be waking up; 3. `exec uvicorn` on `0.0.0.0:$PORT`
-  (default 8000; a platform sets its own). **One process, no `--workers`**: the limit counters live
+  (the image defaults to 10000, Render's own default; a platform may set another). **One process, no `--workers`**: the limit counters live
   in memory. `docker stop` ends it cleanly in about a second.
 - **`.dockerignore`** keeps `.env`, `.git`, `.claude/`, `scratch/`, `tests/`, `node_modules` and local
   caches out of the build context. `README.md` must stay in it: `pyproject.toml` names it and `uv`
@@ -150,9 +150,13 @@ One image holds the API and the built web UI (a single service, one origin, no C
 - `HEALTHCHECK` calls `/health`, which needs no code and touches nothing.
 
 Deploying (Render Web Service from the repository with the Docker runtime, health check path
-`/health`; database on Neon):
+`/health`; database on Neon, see below):
 - **Neon URL:** `postgresql+asyncpg://USER:PASSWORD@HOST/DB?ssl=require`: asyncpg understands
-  `ssl=require`, not `sslmode=require`. Use the direct host, not the `-pooler` one.
+  `ssl=require`, not `sslmode=require`. Use the direct host, not the `-pooler` one. Neon shows
+  `postgresql://...?sslmode=require&channel_binding=require`, which crashed the first deploy with
+  `connect() got an unexpected keyword argument 'sslmode'`; `Settings` now converts such a string
+  itself (driver, `sslmode` to `ssl`, `channel_binding` dropped) and logs a warning that says so,
+  without the URL.
 - **Environment (the panel, never the chat or the repository):** `DOC_QA_DATABASE_URL`,
   `DOC_QA_ACCESS_CODE`, `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, and
   `DOC_QA_CLIENT_IP_HEADER=cf-connecting-ip` only if the traffic really passes through a proxy that
@@ -160,6 +164,40 @@ Deploying (Render Web Service from the repository with the Docker runtime, healt
   limit in the Console.
 - Run a single instance. The first request after the service wakes is slow, and waking resets the
   limit counters.
+
+### Neon (the database)
+1. **Project.** Create one in the Neon console: Postgres 17 (as the local image), a region next to
+   the Render region (every query crosses that distance). Create a separate database for this
+   app (e.g. `doc_qa`) in it.
+2. **Direct connection string.** In the project's *Connect* dialog pick the branch, database and
+   role, and turn *Connection pooling* **off**, so the host has no `-pooler`. Neon's pooler is
+   PgBouncer in transaction mode, made for serverless functions; this service is one long-running
+   process with its own pool (`DOC_QA_DB_POOL_SIZE`, 5), and migrations want a plain connection.
+3. **Convert it (optional).** The app accepts the string as Neon shows it, but you can see the
+   result: `uv run python scratch/check_database.py --convert --copy` asks for the string with the
+   input hidden, prints what it changed with the password masked, and puts it on the macOS
+   clipboard. (Without `--copy` it prints the full URL.)
+4. **Check it** before deploying (read-only, prints no secret):
+
+        export DOC_QA_DATABASE_URL="$(pbpaste)"
+        uv run python scratch/check_database.py
+
+   It reports the connection and how long the first one takes (a suspended compute is slower to
+   answer), TLS, the server version, whether pgvector is available and the role may create it, and
+   whether the migrations ran. Exit code 1 means a problem.
+5. **Dress rehearsal.** Run the image against Neon: the start script migrates, which creates the
+   tables and `CREATE EXTENSION vector`, then serves.
+
+        docker run --rm -p 8000:10000 -e DOC_QA_DATABASE_URL -e DOC_QA_ACCESS_CODE=... doc-qa-api
+
+6. **Render.** Paste the same URL into the service's `DOC_QA_DATABASE_URL` in the panel.
+
+Good to know: on the Free plan the compute suspends after 5 minutes of inactivity and cannot be
+kept awake, so the first query after a quiet period is slower (`pool_pre_ping` replaces the dead
+pooled connection; `start.sh` retries the migration). pgvector, including HNSW indexes, is
+available on the Free plan. Never run `alembic downgrade` on this database: the first migration's
+downgrade drops the `vector` extension. If a connection string leaks, reset the role's password in
+the console.
 
 ## Web UI
 React + Vite + TypeScript in `web/` (see `web/README.md`): documents with upload and delete, a
