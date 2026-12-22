@@ -52,6 +52,8 @@ body {
 }
 
 h1 { margin: 0 0 20px; font-size: 1.3rem; }
+.title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.title-row button { padding: 5px 10px; font-size: 0.85rem; }
 h2 { margin: 0 0 12px; font-size: 1rem; }
 h3 { margin: 24px 0 8px; font-size: 0.9rem; color: var(--muted); font-weight: 600; }
 p { margin: 0 0 10px; }
@@ -133,6 +135,11 @@ button.danger { color: var(--accent-text); background: var(--danger); border-col
   border-radius: 8px;
   font-size: 0.9rem;
 }
+
+.banner-warn { color: var(--warn-text); background: var(--warn-bg); }
+
+.gate { max-width: 420px; margin: 8vh auto 0; }
+.gate form { margin-top: 20px; }
 
 .notice { margin-top: 12px; padding: 14px 16px; border-radius: 8px; }
 .notice p:last-child { margin-bottom: 0; }

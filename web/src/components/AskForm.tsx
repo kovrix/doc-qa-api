@@ -6,12 +6,14 @@ interface Props {
   running: boolean
   /** Без документів питати нема в кого: форма вимкнена. */
   disabled: boolean
+  /** Чекаємо після 429: надсилати ще рано. */
+  locked: boolean
   /** Запитання, яке повертається у поле, коли запит треба повторити. */
   onAsk: (question: string, documentId: number | null) => void
   onCancel: () => void
 }
 
-export function AskForm({ documents, running, disabled, onAsk, onCancel }: Props) {
+export function AskForm({ documents, running, disabled, locked, onAsk, onCancel }: Props) {
   const [question, setQuestion] = useState('')
   // '' означає «в усіх документах»
   const [scope, setScope] = useState('')
@@ -66,7 +68,7 @@ export function AskForm({ documents, running, disabled, onAsk, onCancel }: Props
             Зупинити
           </button>
         ) : (
-          <button type="submit" disabled={disabled || question.trim() === ''}>
+          <button type="submit" disabled={disabled || locked || question.trim() === ''}>
             Запитати
           </button>
         )}

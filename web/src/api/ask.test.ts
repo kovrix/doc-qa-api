@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { codeStore } from './accessCode'
 import { parseAskEvent, streamAsk } from './ask'
-import { ApiError } from './client'
+import { ApiError, setUnauthorizedHandler } from './client'
 import type { AskEvent } from './types'
 
 const msg = (event: string, data: unknown) => ({ event, data: JSON.stringify(data), id: null })
@@ -211,3 +212,51 @@ describe('streamAsk', () => {
     expect(events.map((e) => e.type)).toEqual(['step'])
   })
 })
+
+describe('streamAsk: код доступу й відмови до початку потоку', () => {
+  beforeEach(() => {
+    codeStore.clear()
+    setUnauthorizedHandler(null)
+  })
+
+  it('надсилає код у заголовку Authorization', async () => {
+    codeStore.set('abc123')
+    const fetchMock = vi.fn().mockResolvedValue(streamResponse([encoder.encode(STREAM)]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await collect(streamAsk('q', null, new AbortController().signal))
+
+    const init = (fetchMock.mock.calls[0] as [string, RequestInit])[1]
+    expect((init.headers as Headers).get('Authorization')).toBe('Bearer abc123')
+  })
+
+  it('401 до початку потоку: ApiError і сигнал «потрібен код»', async () => {
+    codeStore.set('wrong')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response('{"detail":"Invalid or missing access code."}', { status: 401 })),
+    )
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+
+    const error = await collect(streamAsk('q', null, new AbortController().signal)).catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ status: 401 })
+    expect(handler).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  it('429 до початку потоку несе Retry-After і код причини', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('{"detail":"x","code":"daily_limit"}', {
+          status: 429,
+          headers: { 'Retry-After': '3600' },
+        }),
+      ),
+    )
+    const error = await collect(streamAsk('q', null, new AbortController().signal)).catch((e: unknown) => e)
+    expect(error).toMatchObject({ status: 429, retryAfter: 3600, code: 'daily_limit' })
+  })
+})
+

@@ -1,7 +1,9 @@
 import { useState, type ChangeEvent, type SubmitEvent } from 'react'
 import { createDocument } from '../api/endpoints'
 import type { DocumentSummary } from '../api/types'
-import { describeError } from '../errors/describeError'
+import { toErrorView, type ErrorView } from '../errors/describeError'
+import { useCountdown } from '../hooks/useCountdown'
+import { WaitNotice } from './WaitNotice'
 
 interface Props {
   onCreated: (document: DocumentSummary) => void
@@ -16,7 +18,8 @@ export function UploadForm({ onCreated }: Props) {
   const [title, setTitle] = useState('')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorView | null>(null)
+  const countdown = useCountdown()
 
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -35,7 +38,9 @@ export function UploadForm({ onCreated }: Props) {
       setTitle('')
       setText('')
     } catch (failure) {
-      setError(describeError(failure))
+      const view = toErrorView(failure)
+      setError(view)
+      if (view.retryAfter !== null) countdown.start(view.retryAfter) // 429: скільки чекати
     } finally {
       setBusy(false)
     }
@@ -70,12 +75,18 @@ export function UploadForm({ onCreated }: Props) {
           <input type="file" accept=".txt,.md,text/plain,text/markdown" onChange={onFile} disabled={busy} />
         </label>
       </div>
-      {error !== null && (
-        <p className="banner" role="alert">
-          {error}
-        </p>
-      )}
-      <button type="submit" disabled={busy || title.trim() === '' || text.trim() === ''}>
+      {error !== null &&
+        (error.retryAfter !== null ? (
+          <WaitNotice message={error.message} remaining={countdown.remaining} />
+        ) : (
+          <p className="banner" role="alert">
+            {error.message}
+          </p>
+        ))}
+      <button
+        type="submit"
+        disabled={busy || countdown.remaining > 0 || title.trim() === '' || text.trim() === ''}
+      >
         {busy ? 'Обробляю текст…' : 'Додати документ'}
       </button>
       {busy && <p className="muted small">Ділю на фрагменти й рахую вектори: це кілька секунд.</p>}

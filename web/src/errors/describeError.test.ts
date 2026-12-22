@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api/client'
 import type { FieldError } from '../api/types'
-import { describeError, describeStreamError } from './describeError'
+import { describeError, describeStreamError, toErrorView } from './describeError'
 
 function validation(...errors: Partial<FieldError>[]): ApiError {
   return new ApiError(
@@ -83,3 +83,38 @@ describe('describeStreamError', () => {
     expect(describeStreamError('new_code', '')).toBe('Щось пішло не так. Спробуйте ще раз.')
   })
 })
+
+describe('401 і 429', () => {
+  it('401: код не підійшов або потрібен', () => {
+    expect(describeError(new ApiError(401))).toBe('Код доступу не підійшов або відсутній.')
+  })
+
+  it('429 від ліміту за адресою: скільки чекати бере з Retry-After', () => {
+    const view = toErrorView(new ApiError(429, 'x', 42, 'rate_limited'))
+    expect(view).toEqual({ message: 'Забагато запитів з вашої адреси.', retryAfter: 42 })
+  })
+
+  it('429 від денної стелі каже про весь сервіс', () => {
+    const view = toErrorView(new ApiError(429, 'x', 50400, 'daily_limit'))
+    expect(view.message).toBe('Денний ліміт питань для всього сервісу вичерпано.')
+    expect(view.retryAfter).toBe(50400)
+  })
+
+  it('429 без Retry-After чекає хвилину', () => {
+    expect(toErrorView(new ApiError(429)).retryAfter).toBe(60)
+  })
+
+  it('429 без коду причини це звичайний ліміт за адресою', () => {
+    expect(toErrorView(new ApiError(429, null, 10)).message).toBe('Забагато запитів з вашої адреси.')
+  })
+
+  it('інші помилки без часу очікування', () => {
+    expect(toErrorView(new ApiError(404)).retryAfter).toBeNull()
+    expect(toErrorView(new Error('x')).retryAfter).toBeNull()
+  })
+
+  it('describeError віддає лише текст і для 429', () => {
+    expect(describeError(new ApiError(429, null, 10, 'rate_limited'))).toBe('Забагато запитів з вашої адреси.')
+  })
+})
+

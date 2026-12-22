@@ -2,12 +2,15 @@ import { useCallback, useEffect, useReducer, useRef } from 'react'
 import { streamAsk } from '../api/ask'
 import { ApiError } from '../api/client'
 import { askReducer, initialAskState } from '../ask/reducer'
-import { describeError } from '../errors/describeError'
+import { toErrorView } from '../errors/describeError'
+import { useCountdown } from './useCountdown'
 
 /** Запит до /ask: тримає стан у редʼюсері, а читання потоку і скасування бере на себе. */
 export function useAsk() {
   const [state, dispatch] = useReducer(askReducer, initialAskState)
   const controller = useRef<AbortController | null>(null)
+  const countdown = useCountdown()
+  const startCountdown = countdown.start
 
   const ask = useCallback(async (question: string, documentId: number | null) => {
     controller.current?.abort() // новий запит скасовує попередній
@@ -24,12 +27,14 @@ export function useAsk() {
     } catch (error) {
       if (mine.signal.aborted) return
       if (error instanceof ApiError && error.status !== 0) {
-        dispatch({ type: 'http_error', message: describeError(error) })
+        const view = toErrorView(error)
+        dispatch({ type: 'http_error', message: view.message, retryAfter: view.retryAfter })
+        if (view.retryAfter !== null) startCountdown(view.retryAfter)
       } else {
         dispatch({ type: 'connection_lost' })
       }
     }
-  }, [])
+  }, [startCountdown])
 
   const cancel = useCallback(() => {
     controller.current?.abort()
@@ -40,5 +45,6 @@ export function useAsk() {
   // Закрили сторінку: не тримати з'єднання
   useEffect(() => () => controller.current?.abort(), [])
 
-  return { state, ask, cancel }
+  /** Секунди до дозволеного повтору після 429 (0, коли чекати нічого). */
+  return { state, ask, cancel, waitRemaining: countdown.remaining }
 }

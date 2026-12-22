@@ -1,4 +1,4 @@
-import { API_URL, ApiError, toApiError } from './client'
+import { API_URL, ApiError, applyAccessCode, toApiError } from './client'
 import { initialSseState, parseSseChunk, type SseMessage } from './sse'
 import type { AnswerData, AnswerStatus, AskEvent } from './types'
 
@@ -104,11 +104,13 @@ export async function* streamAsk(
   documentId: number | null,
   signal: AbortSignal,
 ): AsyncGenerator<AskEvent> {
+  const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'text/event-stream' })
+  const hadCode = applyAccessCode(headers)
   let response: Response
   try {
     response = await fetch(`${API_URL}/ask`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      headers,
       body: JSON.stringify({ question, document_id: documentId }),
       signal,
     })
@@ -116,7 +118,7 @@ export async function* streamAsk(
     if (signal.aborted) return
     throw new ApiError(0)
   }
-  if (!response.ok) throw await toApiError(response)
+  if (!response.ok) throw await toApiError(response, hadCode)
   if (response.body === null) throw new ApiError(0)
 
   const reader = response.body.getReader()

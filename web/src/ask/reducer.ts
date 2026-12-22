@@ -13,7 +13,7 @@ interface Run {
  * - finished: прийшла відповідь (`answer.status`: answered, not_found, unverified, step_limit);
  * - failed: сервер повідомив про збій моделі посеред потоку (подія error);
  * - disconnected: потік урвався, не доживши до відповіді (progress порожній, якщо не з'єднались);
- * - rejected: запит відхилено до початку потоку (404, 422, 5xx).
+ * - rejected: запит відхилено до початку потоку (404, 422, 429, 5xx).
  */
 export type AskState =
   | { phase: 'idle' }
@@ -21,15 +21,15 @@ export type AskState =
   | ({ phase: 'finished'; answer: AnswerData } & Run)
   | ({ phase: 'failed'; code: string; message: string } & Run)
   | ({ phase: 'disconnected' } & Run)
-  | { phase: 'rejected'; question: string; message: string }
+  | { phase: 'rejected'; question: string; message: string; retryAfter: number | null }
 
 export type AskAction =
   | { type: 'start'; question: string }
   | { type: 'event'; event: AskEvent }
   /** Потік закрився без відповіді, або не вдалося з'єднатись. */
   | { type: 'connection_lost' }
-  /** Сервер відповів помилкою до початку потоку. */
-  | { type: 'http_error'; message: string }
+  /** Сервер відповів помилкою до початку потоку. retryAfter: скільки чекати (429). */
+  | { type: 'http_error'; message: string; retryAfter: number | null }
   | { type: 'reset' }
 
 export const initialAskState: AskState = { phase: 'idle' }
@@ -55,7 +55,12 @@ export function askReducer(state: AskState, action: AskAction): AskState {
       return initialAskState
     case 'http_error':
       return state.phase === 'running'
-        ? { phase: 'rejected', question: state.question, message: action.message }
+        ? {
+            phase: 'rejected',
+            question: state.question,
+            message: action.message,
+            retryAfter: action.retryAfter,
+          }
         : state
   }
 

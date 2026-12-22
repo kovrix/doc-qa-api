@@ -95,11 +95,23 @@ describe('askReducer: стани з вимог', () => {
     expect(run(start, event(STEP), event({ type: 'done' })).phase).toBe('disconnected')
   })
 
+  it('429 до початку потоку несе, скільки чекати', () => {
+    const state = run(start, { type: 'http_error', message: 'Забагато запитів.', retryAfter: 42 })
+    expect(state).toEqual({
+      phase: 'rejected',
+      question: 'Яка довжина?',
+      message: 'Забагато запитів.',
+      retryAfter: 42,
+    })
+  })
+
   it('помилка до початку потоку дає rejected із текстом', () => {
-    expect(run(start, { type: 'http_error', message: 'Такого документа вже немає.' })).toEqual({
+    expect(run(start, { type: 'http_error', message: 'Такого документа вже немає.', retryAfter: null }),
+    ).toEqual({
       phase: 'rejected',
       question: 'Яка довжина?',
       message: 'Такого документа вже немає.',
+      retryAfter: null,
     })
   })
 })
@@ -119,7 +131,7 @@ describe('askReducer: запізнілі дії', () => {
 
   it('http_error не зачіпає стан, що вже не running', () => {
     const finished = run(start, event({ type: 'answer', answer: ANSWER }))
-    expect(askReducer(finished, { type: 'http_error', message: 'm' })).toBe(finished)
+    expect(askReducer(finished, { type: 'http_error', message: 'm', retryAfter: null })).toBe(finished)
   })
 
   it('новий start після відповіді починає з чистого ходу', () => {

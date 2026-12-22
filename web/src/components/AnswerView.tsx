@@ -3,16 +3,19 @@ import type { AskState } from '../ask/reducer'
 import { pluralUk } from '../ask/progress'
 import { describeStreamError } from '../errors/describeError'
 import { Progress } from './Progress'
+import { WaitNotice } from './WaitNotice'
 
 interface Props {
   state: AskState
   onOpenCitation: (citation: Citation) => void
   onRetry: () => void
+  /** Секунди до дозволеного повтору після 429; 0, коли чекати нічого. */
+  waitRemaining: number
 }
 
-function Retry({ onRetry }: { onRetry: () => void }) {
+function Retry({ onRetry, disabled = false }: { onRetry: () => void; disabled?: boolean }) {
   return (
-    <button type="button" className="secondary" onClick={onRetry}>
+    <button type="button" className="secondary" onClick={onRetry} disabled={disabled}>
       Спробувати ще раз
     </button>
   )
@@ -32,7 +35,7 @@ function Notice({
   )
 }
 
-export function AnswerView({ state, onOpenCitation, onRetry }: Props) {
+export function AnswerView({ state, onOpenCitation, onRetry, waitRemaining }: Props) {
   switch (state.phase) {
     case 'idle':
       return null
@@ -49,9 +52,16 @@ export function AnswerView({ state, onOpenCitation, onRetry }: Props) {
       return (
         <section className="result" aria-label="Відповідь">
           <p className="question">{state.question}</p>
-          <Notice tone="error">
-            <p>{state.message}</p>
-          </Notice>
+          {state.retryAfter !== null ? (
+            <>
+              <WaitNotice message={state.message} remaining={waitRemaining} />
+              <Retry onRetry={onRetry} disabled={waitRemaining > 0} />
+            </>
+          ) : (
+            <Notice tone="error">
+              <p>{state.message}</p>
+            </Notice>
+          )}
         </section>
       )
 

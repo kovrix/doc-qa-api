@@ -37,13 +37,42 @@ function fieldMessage(error: FieldError): string {
   }
 }
 
+/** Що показати людині: повідомлення і, для 429, скільки секунд чекати. */
+export interface ErrorView {
+  message: string
+  /** Секунди до повтору. Не null лише для 429. */
+  retryAfter: number | null
+}
+
+/** Скільки чекати, якщо сервер не сказав сам. */
+const DEFAULT_RETRY_AFTER = 60
+
 /** Помилка звичайного запиту (завантаження, видалення, питання до початку потоку) людською мовою. */
 export function describeError(error: unknown): string {
+  return toErrorView(error).message
+}
+
+export function toErrorView(error: unknown): ErrorView {
+  if (error instanceof ApiError && error.status === 429) {
+    return {
+      message:
+        error.code === 'daily_limit'
+          ? 'Денний ліміт питань для всього сервісу вичерпано.'
+          : 'Забагато запитів з вашої адреси.',
+      retryAfter: error.retryAfter ?? DEFAULT_RETRY_AFTER,
+    }
+  }
+  return { message: messageFor(error), retryAfter: null }
+}
+
+function messageFor(error: unknown): string {
   if (!(error instanceof ApiError)) return GENERIC
 
   switch (error.status) {
     case 0:
       return "Немає зв'язку з сервером. Перевірте з'єднання й спробуйте ще раз."
+    case 401:
+      return 'Код доступу не підійшов або відсутній.'
     case 404:
       return 'Такого документа вже немає. Оновіть список.'
     case 413:
