@@ -91,14 +91,6 @@ def test_masked_hides_the_password_and_keeps_the_rest() -> None:
 # --- against a real server: the point of the module --------------------------------------------
 
 
-@pytest.fixture
-async def local_url() -> AsyncIterator[str]:
-    configured = get_settings().database_url
-    if configured is None:
-        pytest.skip("DOC_QA_DATABASE_URL is not set")
-    yield configured.get_secret_value()
-
-
 async def connects(url: str) -> None:
     engine: AsyncEngine = create_async_engine(url)
     try:
@@ -106,6 +98,20 @@ async def connects(url: str) -> None:
             await conn.execute(text("select 1"))
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+async def local_url() -> AsyncIterator[str]:
+    """The configured database, or a skip: unset, or set but not running (like conftest does)."""
+    configured = get_settings().database_url
+    if configured is None:
+        pytest.skip("DOC_QA_DATABASE_URL is not set")
+    url = configured.get_secret_value()
+    try:
+        await connects(url)
+    except OSError as exc:
+        pytest.skip(f"database unreachable: {exc}")
+    yield url
 
 
 @pytest.mark.integration
