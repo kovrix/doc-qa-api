@@ -8,6 +8,9 @@ a portfolio project, built for a demo audience of a few people, not for scale.
 **Live demo: https://doc-qa-api-j22m.onrender.com/** (access code on request). It runs on a free
 Render instance, so the first request after a quiet period can take a minute or more.
 
+The interface is available in English and Ukrainian (a UK | EN switch in the header; it follows the
+browser language until you choose).
+
 ![An answer with its citations](docs/screenshot-answer.jpg)
 
 ![A click on a citation opens the document with the passage highlighted](docs/screenshot-viewer.jpg)
