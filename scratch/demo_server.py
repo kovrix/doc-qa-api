@@ -8,7 +8,8 @@ prefer a scratch one (DOC_QA_DATABASE_URL=...) if you do not want demo uploads n
 
 The fake model decides by the text of the question:
   - a greeting                  -> answers without searching
-  - plain question              -> searches once, then cites the first sentence of the best chunks;
+  - plain question              -> searches once, then cites the best-matching sentence of the best
+                                   chunks, in the language of the question;
                                    says "not found" when no chunk shares a word with the question
   - contains [slow]             -> waits ~2 s before every step (watch the progress line)
   - contains [error]            -> fails with a rate limit after the first search
@@ -36,6 +37,7 @@ from doc_qa_api.models import EMBEDDING_DIM
 GREETING = re.compile(r"^\W*(привіт|вітаю|добрий день|hello|hi|hey)\b", re.IGNORECASE)
 CHUNK = re.compile(r'<chunk id="(\d+)">\n(.*?)\n</chunk>', re.DOTALL)
 SENTENCE_END = re.compile(r"(?<=[.!?…])\s")
+UKRAINIAN = re.compile(r"[а-яіїєґ]", re.IGNORECASE)
 
 
 def stems(text: str) -> list[str]:
@@ -93,6 +95,21 @@ def provided_chunks(history: list[dict[str, Any]]) -> list[tuple[int, str]]:
     return found
 
 
+def best_sentence(body: str, wanted: set[str]) -> tuple[int, str]:
+    """(overlap, sentence) for the sentence sharing the most word stems with the question.
+
+    A long sentence is cut at its last comma (or word boundary) before 200 characters, so the quote
+    stays a verbatim substring of the chunk and still reads as a complete clause.
+    """
+    sentences = SENTENCE_END.split(body.strip())
+    best = max(sentences, key=lambda sentence: len(wanted & set(stems(sentence))))
+    if len(best) > 200:
+        head = best[:200]
+        comma = head.rfind(",")
+        best = (head[:comma] if comma > 60 else head.rsplit(" ", 1)[0]).rstrip(" ,;")
+    return len(wanted & set(stems(best))), best
+
+
 class DemoModel:
     """Stands in for anthropic.Anthropic: `client.messages.create(...)` returns scripted replies."""
 
@@ -115,8 +132,14 @@ class DemoModel:
         )
         chunks = provided_chunks(history)
 
+        ukrainian = UKRAINIAN.search(question) is not None
         if GREETING.match(question):
-            return submit("Вітаю! Запитайте про ваші документи.", [])
+            return submit(
+                "Вітаю! Запитайте про ваші документи."
+                if ukrainian
+                else "Hello! Ask me about your documents.",
+                [],
+            )
         if "[unverified]" in flags:
             return submit("Вигадана відповідь.", [(999_999, "Цього тексту немає в документах.")])
         if "[steplimit]" in flags:
@@ -132,13 +155,19 @@ class DemoModel:
             )
 
         wanted = set(stems(question))
-        relevant = [(cid, body) for cid, body in chunks if wanted & set(stems(body))][:2]
+        relevant = [(cid, body) for cid, body in chunks if wanted & set(stems(body))][:4]
         if not relevant:
-            return submit("У наданих фрагментах цього немає.", [])
-        citations = [
-            (cid, SENTENCE_END.split(body.strip(), maxsplit=1)[0][:200]) for cid, body in relevant
-        ]
-        return submit(f"За документом: {citations[0][1]}", citations)
+            return submit(
+                "У наданих фрагментах цього немає."
+                if ukrainian
+                else "The provided chunks do not contain this.",
+                [],
+            )
+        scored = [(*best_sentence(body, wanted), cid) for cid, body in relevant]
+        scored.sort(key=lambda item: -item[0])  # the best match first: it becomes the headline
+        citations = [(cid, sentence) for _score, sentence, cid in scored[:2]]
+        prefix = "За документом:" if ukrainian else "According to the documents:"
+        return submit(f"{prefix} {citations[0][1]}", citations)
 
 
 def build_app() -> Any:
