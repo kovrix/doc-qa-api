@@ -11,9 +11,9 @@ Render instance, so the first request after a quiet period can take a minute or 
 The interface is available in English and Ukrainian (a UK | EN switch in the header; it follows the
 browser language until you choose).
 
-![An answer with its citations](docs/screenshot-answer.jpg)
+![An answer with its citations](docs/screenshot-answer-en.jpg)
 
-![A click on a citation opens the document with the passage highlighted](docs/screenshot-viewer.jpg)
+![A click on a citation opens the document with the passage highlighted](docs/screenshot-viewer-en.jpg)
 
 ## How it works
 
