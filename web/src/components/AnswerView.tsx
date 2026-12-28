@@ -1,7 +1,7 @@
 import type { Citation } from '../api/types'
 import type { AskState } from '../ask/reducer'
-import { pluralUk } from '../ask/progress'
-import { describeStreamError } from '../errors/describeError'
+import { describeStreamError, toErrorView } from '../errors/describeError'
+import { useMessages } from '../i18n/lang'
 import { Progress } from './Progress'
 import { WaitNotice } from './WaitNotice'
 
@@ -14,9 +14,10 @@ interface Props {
 }
 
 function Retry({ onRetry, disabled = false }: { onRetry: () => void; disabled?: boolean }) {
+  const m = useMessages()
   return (
     <button type="button" className="secondary" onClick={onRetry} disabled={disabled}>
-      Спробувати ще раз
+      {m.retry}
     </button>
   )
 }
@@ -36,13 +37,14 @@ function Notice({
 }
 
 export function AnswerView({ state, onOpenCitation, onRetry, waitRemaining }: Props) {
+  const m = useMessages()
   switch (state.phase) {
     case 'idle':
       return null
 
     case 'running':
       return (
-        <section className="result" aria-label="Відповідь">
+        <section className="result" aria-label={m.answerLabel}>
           <p className="question">{state.question}</p>
           <Progress progress={state.progress} />
         </section>
@@ -50,16 +52,16 @@ export function AnswerView({ state, onOpenCitation, onRetry, waitRemaining }: Pr
 
     case 'rejected':
       return (
-        <section className="result" aria-label="Відповідь">
+        <section className="result" aria-label={m.answerLabel}>
           <p className="question">{state.question}</p>
           {state.retryAfter !== null ? (
             <>
-              <WaitNotice message={state.message} remaining={waitRemaining} />
+              <WaitNotice message={toErrorView(state.error, m).message} remaining={waitRemaining} />
               <Retry onRetry={onRetry} disabled={waitRemaining > 0} />
             </>
           ) : (
             <Notice tone="error">
-              <p>{state.message}</p>
+              <p>{toErrorView(state.error, m).message}</p>
             </Notice>
           )}
         </section>
@@ -67,13 +69,11 @@ export function AnswerView({ state, onOpenCitation, onRetry, waitRemaining }: Pr
 
     case 'disconnected':
       return (
-        <section className="result" aria-label="Відповідь">
+        <section className="result" aria-label={m.answerLabel}>
           <p className="question">{state.question}</p>
           <Notice tone="error">
             <p>
-              {state.progress.length === 0
-                ? "Не вдалося з'єднатися з сервером."
-                : "З'єднання розірвалось, поки модель ще працювала. Відповіді нема."}
+              {state.progress.length === 0 ? m.couldNotConnect : m.connectionLost}
             </p>
             <Retry onRetry={onRetry} />
           </Notice>
@@ -82,10 +82,10 @@ export function AnswerView({ state, onOpenCitation, onRetry, waitRemaining }: Pr
 
     case 'failed':
       return (
-        <section className="result" aria-label="Відповідь">
+        <section className="result" aria-label={m.answerLabel}>
           <p className="question">{state.question}</p>
           <Notice tone="error">
-            <p>{describeStreamError(state.code, state.message)}</p>
+            <p>{describeStreamError(state.code, state.message, m)}</p>
             <Retry onRetry={onRetry} />
           </Notice>
         </section>
@@ -94,22 +94,19 @@ export function AnswerView({ state, onOpenCitation, onRetry, waitRemaining }: Pr
     case 'finished': {
       const { answer } = state
       return (
-        <section className="result" aria-label="Відповідь">
+        <section className="result" aria-label={m.answerLabel}>
           <p className="question">{state.question}</p>
 
           {answer.status === 'answered' && (
             <>
               <p className="answer">{answer.answer}</p>
-              <h3>
-                {answer.citations.length}{' '}
-                {pluralUk(answer.citations.length, 'цитата', 'цитати', 'цитат')}
-              </h3>
+              <h3>{m.citations(answer.citations.length)}</h3>
               <ul className="citations">
                 {answer.citations.map((c, i) => (
                   <li key={`${c.chunk_id}-${c.start}-${i}`}>
                     <button type="button" className="citation" onClick={() => onOpenCitation(c)}>
-                      <span className="citation-quote">«{c.quote}»</span>
-                      <span className="muted small">{c.document_title}, відкрити в тексті</span>
+                      <span className="citation-quote">{m.quoted(c.quote)}</span>
+                      <span className="muted small">{m.openInText(c.document_title)}</span>
                     </button>
                   </li>
                 ))}
@@ -120,27 +117,23 @@ export function AnswerView({ state, onOpenCitation, onRetry, waitRemaining }: Pr
           {answer.status === 'not_found' && (
             <Notice tone="neutral">
               {/* Без пошуку (привітання, порожня база) відповідь не про те, чого «немає в документах» */}
-              {answer.searches > 0 && <p className="notice-title">У документах цього немає</p>}
+              {answer.searches > 0 && <p className="notice-title">{m.notFoundTitle}</p>}
               {answer.answer !== '' && <p>{answer.answer}</p>}
             </Notice>
           )}
 
           {answer.status === 'unverified' && (
             <Notice tone="warn">
-              <p className="notice-title">Відповідь не підтверджено цитатами</p>
-              <p>Модель навела цитати, яких немає в тексті, тож відповідь не показано.</p>
+              <p className="notice-title">{m.unverifiedTitle}</p>
+              <p>{m.unverifiedBody}</p>
               <Retry onRetry={onRetry} />
             </Notice>
           )}
 
           {answer.status === 'step_limit' && (
             <Notice tone="warn">
-              <p className="notice-title">Модель не встигла відповісти</p>
-              <p>
-                Вона використала всі {answer.steps}{' '}
-                {pluralUk(answer.steps, 'крок', 'кроки', 'кроків')} і не дійшла до відповіді.
-                Спробуйте сформулювати питання конкретніше.
-              </p>
+              <p className="notice-title">{m.stepLimitTitle}</p>
+              <p>{m.stepLimitBody(answer.steps)}</p>
               <Retry onRetry={onRetry} />
             </Notice>
           )}

@@ -1,39 +1,30 @@
 import { ApiError } from '../api/client'
 import type { FieldError } from '../api/types'
+import type { Messages } from '../i18n/messages'
 
-const GENERIC = 'Щось пішло не так. Спробуйте ще раз.'
-
-/** Назви полів, як їх бачить людина (у запитах вони англійською). */
-const FIELD_LABELS: Record<string, string> = {
-  title: 'Назва',
-  text: 'Текст',
-  question: 'Питання',
-  document_id: 'Документ',
-}
-
-function fieldLabel(error: FieldError): string | null {
+function fieldLabel(error: FieldError, m: Messages): string | null {
   const last = error.loc[error.loc.length - 1]
-  return typeof last === 'string' ? (FIELD_LABELS[last] ?? null) : null
+  return typeof last === 'string' ? (m.fieldLabels[last] ?? null) : null
 }
 
-function fieldMessage(error: FieldError): string {
-  const label = fieldLabel(error)
-  const subject = label === null ? 'Значення' : `Поле «${label}»`
+function fieldMessage(error: FieldError, m: Messages): string {
+  const label = fieldLabel(error, m)
+  const subject = label === null ? m.fieldUnknown : m.fieldNamed(label)
   const { min_length: min, max_length: max } = error.ctx ?? {}
   switch (error.type) {
     case 'missing':
-      return `${subject}: обов'язкове.`
+      return m.required(subject)
     case 'too_short':
     case 'string_too_short':
-      return min === 1 ? `${subject} не може бути порожнім.` : `${subject} занадто коротке.`
+      return min === 1 ? m.notEmpty(subject) : m.tooShort(subject)
     case 'too_long':
     case 'string_too_long':
-      return typeof max === 'number' ? `${subject} занадто довге (максимум ${max}).` : `${subject} занадто довге.`
+      return m.tooLong(subject, typeof max === 'number' ? max : null)
     case 'value_error':
       // Порожній текст із самих пробілів: сервер відповідає value_error
-      return `${subject} не може бути порожнім.`
+      return m.notEmpty(subject)
     default:
-      return `${subject}: некоректне значення.`
+      return m.invalid(subject)
   }
 }
 
@@ -47,48 +38,54 @@ export interface ErrorView {
 /** Скільки чекати, якщо сервер не сказав сам. */
 const DEFAULT_RETRY_AFTER = 60
 
-/** Помилка звичайного запиту (завантаження, видалення, питання до початку потоку) людською мовою. */
-export function describeError(error: unknown): string {
-  return toErrorView(error).message
+/**
+ * Скільки секунд чекати до повтору: не null лише для 429. Окремо від тексту, бо від мови не
+ * залежить, а помилки в стані зберігаються «сирими» й перекладаються при показі.
+ */
+export function retryAfterOf(error: unknown): number | null {
+  return error instanceof ApiError && error.status === 429
+    ? (error.retryAfter ?? DEFAULT_RETRY_AFTER)
+    : null
 }
 
-export function toErrorView(error: unknown): ErrorView {
-  if (error instanceof ApiError && error.status === 429) {
+/** Помилка звичайного запиту (завантаження, видалення, питання до початку потоку) людською мовою. */
+export function describeError(error: unknown, m: Messages): string {
+  return toErrorView(error, m).message
+}
+
+export function toErrorView(error: unknown, m: Messages): ErrorView {
+  const retryAfter = retryAfterOf(error)
+  if (retryAfter !== null && error instanceof ApiError) {
     return {
-      message:
-        error.code === 'daily_limit'
-          ? 'Денний ліміт питань для всього сервісу вичерпано.'
-          : 'Забагато запитів з вашої адреси.',
-      retryAfter: error.retryAfter ?? DEFAULT_RETRY_AFTER,
+      message: error.code === 'daily_limit' ? m.dailyLimit : m.tooManyRequests,
+      retryAfter,
     }
   }
-  return { message: messageFor(error), retryAfter: null }
+  return { message: messageFor(error, m), retryAfter: null }
 }
 
-function messageFor(error: unknown): string {
-  if (!(error instanceof ApiError)) return GENERIC
+function messageFor(error: unknown, m: Messages): string {
+  if (!(error instanceof ApiError)) return m.generic
 
   switch (error.status) {
     case 0:
-      return "Немає зв'язку з сервером. Перевірте з'єднання й спробуйте ще раз."
+      return m.noConnection
     case 401:
-      return 'Код доступу не підійшов або відсутній.'
+      return m.unauthorized
     case 404:
-      return 'Такого документа вже немає. Оновіть список.'
+      return m.documentGone
     case 413:
-      return 'Текст завеликий. Розбийте його на кілька документів.'
+      return m.tooLarge
     case 422: {
       const first = Array.isArray(error.detail) ? error.detail[0] : undefined
-      return first === undefined ? 'Перевірте введені дані.' : fieldMessage(first)
+      return first === undefined ? m.checkInput : fieldMessage(first, m)
     }
     case 502:
-      return 'Сервіс розпізнавання тексту не відповів. Документ не збережено, спробуйте ще раз.'
+      return m.embeddingDown
     case 503:
-      return 'Сервіс розпізнавання тексту перевантажений. Зачекайте хвилину й повторіть.'
+      return m.embeddingBusy
     default:
-      return error.status >= 500
-        ? 'Помилка на сервері. Спробуйте пізніше.'
-        : `${GENERIC} (код ${error.status})`
+      return error.status >= 500 ? m.serverError : m.genericWithCode(error.status)
   }
 }
 
@@ -96,21 +93,8 @@ function messageFor(error: unknown): string {
  * Помилка, що прийшла подією `error` посеред потоку. Код стабільний, а текст сервера англійською
  * й загальний, тож показуємо власний, а текст сервера лише як запасний.
  */
-export function describeStreamError(code: string, serverMessage: string): string {
-  switch (code) {
-    case 'llm_rate_limited':
-      return 'Модель зараз перевантажена. Зачекайте хвилину й спробуйте ще раз.'
-    case 'llm_refused':
-      return 'Модель відмовилась відповідати на це питання. Спробуйте сформулювати його інакше.'
-    case 'llm_truncated':
-      return 'Відповідь обірвалась через ліміт довжини. Спробуйте поставити коротше чи вужче питання.'
-    case 'llm_invalid_output':
-      return 'Модель повернула відповідь у непридатному вигляді. Спробуйте ще раз.'
-    case 'llm_unavailable':
-      return 'Модель недоступна. Спробуйте пізніше.'
-    case 'internal_error':
-      return 'На сервері сталася помилка. Спробуйте ще раз.'
-    default:
-      return serverMessage === '' ? GENERIC : serverMessage
-  }
+export function describeStreamError(code: string, serverMessage: string, m: Messages): string {
+  const known = m.streamErrors[code]
+  if (known !== undefined) return known
+  return serverMessage === '' ? m.generic : serverMessage
 }

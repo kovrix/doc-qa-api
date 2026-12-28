@@ -1,5 +1,6 @@
 import { useState, type SubmitEvent } from 'react'
 import type { DocumentSummary } from '../api/types'
+import { useMessages } from '../i18n/lang'
 
 interface Props {
   documents: DocumentSummary[]
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export function AskForm({ documents, running, disabled, locked, onAsk, onCancel }: Props) {
+  const m = useMessages()
   const [question, setQuestion] = useState('')
   // '' означає «в усіх документах»
   const [scope, setScope] = useState('')
@@ -28,7 +30,7 @@ export function AskForm({ documents, running, disabled, locked, onAsk, onCancel 
   return (
     <form className="ask" onSubmit={onSubmit}>
       <div className="field">
-        <label htmlFor="question">Питання</label>
+        <label htmlFor="question">{m.question}</label>
         <textarea
           id="question"
           value={question}
@@ -43,19 +45,19 @@ export function AskForm({ documents, running, disabled, locked, onAsk, onCancel 
           rows={2}
           maxLength={2000}
           disabled={disabled}
-          placeholder={disabled ? 'Спершу додайте документ' : 'Наприклад: яка довжина Дніпра?'}
+          placeholder={disabled ? m.questionPlaceholderDisabled : m.questionPlaceholder}
         />
       </div>
       <div className="ask-row">
         <div className="field ask-scope">
-          <label htmlFor="scope">Де шукати</label>
+          <label htmlFor="scope">{m.scope}</label>
           <select
             id="scope"
             value={scopeId === null ? '' : String(scopeId)}
             onChange={(e) => setScope(e.target.value)}
             disabled={disabled || running}
           >
-            <option value="">У всіх документах</option>
+            <option value="">{m.allDocuments}</option>
             {documents.map((doc) => (
               <option key={doc.id} value={doc.id}>
                 {doc.title}
@@ -65,11 +67,11 @@ export function AskForm({ documents, running, disabled, locked, onAsk, onCancel 
         </div>
         {running ? (
           <button type="button" className="secondary" onClick={onCancel}>
-            Зупинити
+            {m.stop}
           </button>
         ) : (
           <button type="submit" disabled={disabled || locked || question.trim() === ''}>
-            Запитати
+            {m.ask}
           </button>
         )}
       </div>

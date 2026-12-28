@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatWait } from './format'
+import { uk } from '../i18n/messages'
 
 describe('formatWait', () => {
   it.each([
@@ -16,11 +17,11 @@ describe('formatWait', () => {
     [50401, '14 год'],
     [52980, '14 год 43 хв'],
   ])('%i с → %s', (seconds, expected) => {
-    expect(formatWait(seconds)).toBe(expected)
+    expect(formatWait(seconds, uk)).toBe(expected)
   })
 
   it('дробові секунди округлює вгору, від\'ємні вважає нулем', () => {
-    expect(formatWait(0.2)).toBe('1 с')
-    expect(formatWait(-5)).toBe('0 с')
+    expect(formatWait(0.2, uk)).toBe('1 с')
+    expect(formatWait(-5, uk)).toBe('0 с')
   })
 })

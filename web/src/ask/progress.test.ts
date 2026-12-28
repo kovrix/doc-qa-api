@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { currentStatus, describeProgress, pluralUk } from './progress'
+import { pluralUk } from '../i18n/plural'
+import { currentStatus, describeProgress } from './progress'
+import { uk } from '../i18n/messages'
 
 describe('pluralUk', () => {
   it.each([
@@ -22,31 +24,31 @@ describe('pluralUk', () => {
 
 describe('describeProgress', () => {
   it('крок моделі', () => {
-    expect(describeProgress({ kind: 'step', step: 2, maxSteps: 4 })).toBe(
+    expect(describeProgress({ kind: 'step', step: 2, maxSteps: 4 }, uk)).toBe(
       'Модель думає (крок 2 із 4)',
     )
   })
 
   it('пошук із результатами показує запит і кількість', () => {
-    expect(describeProgress({ kind: 'search', query: 'довжина Дніпра', hits: 3 })).toBe(
+    expect(describeProgress({ kind: 'search', query: 'довжина Дніпра', hits: 3 }, uk)).toBe(
       'Шукаю: «довжина Дніпра», знайдено 3 фрагменти',
     )
   })
 
   it('пошук без результатів', () => {
-    expect(describeProgress({ kind: 'search', query: 'Марс', hits: 0 })).toBe(
+    expect(describeProgress({ kind: 'search', query: 'Марс', hits: 0 }, uk)).toBe(
       'Шукаю: «Марс», нічого не знайдено',
     )
   })
 
   it('відхилена чернетка', () => {
-    expect(describeProgress({ kind: 'rejected', problems: ['x'] })).toContain('перевірку')
+    expect(describeProgress({ kind: 'rejected', problems: ['x'] }, uk)).toContain('перевірку')
   })
 })
 
 describe('currentStatus', () => {
   it('до першої події запит лише надіслано', () => {
-    expect(currentStatus([])).toBe('Запит надіслано')
+    expect(currentStatus([], uk)).toBe('Запит надіслано')
   })
 
   it('далі показує останній пункт', () => {
@@ -54,7 +56,7 @@ describe('currentStatus', () => {
       currentStatus([
         { kind: 'step', step: 1, maxSteps: 4 },
         { kind: 'search', query: 'q', hits: 1 },
-      ]),
+      ], uk),
     ).toBe('Шукаю: «q», знайдено 1 фрагмент')
   })
 })

@@ -3,8 +3,8 @@ import { deleteDocument } from '../api/endpoints'
 import { ApiError } from '../api/client'
 import type { DocumentSummary } from '../api/types'
 import { describeError } from '../errors/describeError'
+import { useMessages } from '../i18n/lang'
 import { formatDate } from '../lib/format'
-import { pluralUk } from '../ask/progress'
 
 interface Props {
   documents: DocumentSummary[]
@@ -16,7 +16,8 @@ export function DocumentList({ documents, onOpen, onDeleted }: Props) {
   // Видалення з підтвердженням на місці: без вікна confirm, яке блокує сторінку
   const [confirming, setConfirming] = useState<number | null>(null)
   const [deleting, setDeleting] = useState<number | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const m = useMessages()
+  const [error, setError] = useState<{ cause: unknown } | null>(null)
 
   async function onDelete(id: number) {
     setError(null)
@@ -27,7 +28,7 @@ export function DocumentList({ documents, onOpen, onDeleted }: Props) {
     } catch (failure) {
       // Уже видалено в іншому вікні: з екрана прибираємо, але кажемо про це
       if (failure instanceof ApiError && failure.status === 404) onDeleted(id)
-      setError(describeError(failure))
+      setError({ cause: failure })
     } finally {
       setDeleting(null)
       setConfirming(null)
@@ -38,7 +39,7 @@ export function DocumentList({ documents, onOpen, onDeleted }: Props) {
     <>
       {error !== null && (
         <p className="banner" role="alert">
-          {error}
+          {describeError(error.cause, m)}
         </p>
       )}
       <ul className="docs">
@@ -47,8 +48,7 @@ export function DocumentList({ documents, onOpen, onDeleted }: Props) {
             <button type="button" className="doc-open" onClick={() => onOpen(doc)}>
               <span className="doc-title">{doc.title}</span>
               <span className="muted small">
-                {doc.chunks} {pluralUk(doc.chunks, 'фрагмент', 'фрагменти', 'фрагментів')},{' '}
-                {formatDate(doc.created_at)}
+                {m.fragments(doc.chunks)}, {formatDate(doc.created_at, m)}
               </span>
             </button>
             {confirming === doc.id ? (
@@ -59,20 +59,20 @@ export function DocumentList({ documents, onOpen, onDeleted }: Props) {
                   onClick={() => onDelete(doc.id)}
                   disabled={deleting === doc.id}
                 >
-                  {deleting === doc.id ? 'Видаляю…' : 'Так, видалити'}
+                  {deleting === doc.id ? m.deleting : m.confirmDelete}
                 </button>
                 <button type="button" className="secondary" onClick={() => setConfirming(null)}>
-                  Ні
+                  {m.cancelDelete}
                 </button>
               </span>
             ) : (
               <button
                 type="button"
                 className="secondary"
-                aria-label={`Видалити «${doc.title}»`}
+                aria-label={m.deleteDocumentLabel(doc.title)}
                 onClick={() => setConfirming(doc.id)}
               >
-                Видалити
+                {m.deleteDocument}
               </button>
             )}
           </li>

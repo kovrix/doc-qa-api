@@ -7,9 +7,12 @@ import { AnswerView } from './components/AnswerView'
 import { AskForm } from './components/AskForm'
 import { DocumentList } from './components/DocumentList'
 import { DocumentViewer, type ViewerTarget } from './components/DocumentViewer'
+import { LangSwitch } from './components/LangSwitch'
 import { UploadForm } from './components/UploadForm'
 import { useAsk } from './hooks/useAsk'
 import { useDocuments } from './hooks/useDocuments'
+import { describeError } from './errors/describeError'
+import { useMessages } from './i18n/lang'
 
 export default function App() {
   const access = useSyncExternalStore(accessStore.subscribe, accessStore.get)
@@ -18,6 +21,7 @@ export default function App() {
 }
 
 function Workspace() {
+  const m = useMessages()
   const { documents, error, retry, add, remove } = useDocuments()
   const { state, ask, cancel, waitRemaining } = useAsk()
   const [viewer, setViewer] = useState<ViewerTarget | null>(null)
@@ -56,30 +60,29 @@ function Workspace() {
 
   return (
     <div className="app">
-      <aside className="panel docs-panel" aria-label="Документи">
+      <aside className="panel docs-panel" aria-label={m.documents}>
         <div className="title-row">
-          <h1>Запитай документ</h1>
-          {signedIn && (
-            <button type="button" className="secondary" onClick={() => accessStore.lock(false)}>
-              Вийти
-            </button>
-          )}
+          <h1>{m.appName}</h1>
+          <div className="title-actions">
+            <LangSwitch />
+            {signedIn && (
+              <button type="button" className="secondary" onClick={() => accessStore.lock(false)}>
+                {m.signOut}
+              </button>
+            )}
+          </div>
         </div>
-        <h2>Документи</h2>
-        {documents === null && error === null && <p className="muted">Завантажую…</p>}
+        <h2>{m.documents}</h2>
+        {documents === null && error === null && <p className="muted">{m.loading}</p>}
         {error !== null && (
           <div className="notice notice-error" role="alert">
-            <p>{error}</p>
+            <p>{describeError(error.cause, m)}</p>
             <button type="button" className="secondary" onClick={retry}>
-              Спробувати ще раз
+              {m.retry}
             </button>
           </div>
         )}
-        {empty && (
-          <p className="empty">
-            Документів ще немає. Додайте текст нижче, і за ним можна буде ставити питання.
-          </p>
-        )}
+        {empty && <p className="empty">{m.noDocumentsYet}</p>}
         {documents !== null && documents.length > 0 && (
           <DocumentList documents={documents} onOpen={openDocument} onDeleted={onDeleted} />
         )}

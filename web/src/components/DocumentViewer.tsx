@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { getDocument } from '../api/endpoints'
 import type { DocumentDetail } from '../api/types'
 import { describeError } from '../errors/describeError'
+import { useMessages } from '../i18n/lang'
 import { splitHighlight } from '../lib/highlight'
 
 export interface ViewerTarget {
@@ -18,7 +19,7 @@ interface Props {
 
 type Loaded =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
+  | { status: 'error'; cause: unknown }
   | { status: 'ready'; document: DocumentDetail }
 
 /**
@@ -26,6 +27,7 @@ type Loaded =
  * (у батька key), тож стан завантаження не треба скидати вручну.
  */
 export function DocumentViewer({ target, onClose }: Props) {
+  const m = useMessages()
   const dialog = useRef<HTMLDialogElement>(null)
   const mark = useRef<HTMLElement>(null)
   const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' })
@@ -39,7 +41,7 @@ export function DocumentViewer({ target, onClose }: Props) {
     getDocument(target.documentId, controller.signal)
       .then((document) => setLoaded({ status: 'ready', document }))
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) setLoaded({ status: 'error', message: describeError(error) })
+        if (!controller.signal.aborted) setLoaded({ status: 'error', cause: error })
       })
     return () => controller.abort()
   }, [target.documentId])
@@ -64,16 +66,16 @@ export function DocumentViewer({ target, onClose }: Props) {
       <header className="viewer-head">
         <h2 id="viewer-title">{target.title}</h2>
         <button type="button" className="secondary" onClick={() => dialog.current?.close()}>
-          Закрити
+          {m.close}
         </button>
       </header>
       {target.highlight !== undefined && (
-        <p className="viewer-quote">Цитата: «{target.highlight.quote}»</p>
+        <p className="viewer-quote">{m.quoteLabel(target.highlight.quote)}</p>
       )}
-      {loaded.status === 'loading' && <p className="muted">Завантажую документ…</p>}
+      {loaded.status === 'loading' && <p className="muted">{m.loadingDocument}</p>}
       {loaded.status === 'error' && (
         <p className="banner" role="alert">
-          {loaded.message}
+          {describeError(loaded.cause, m)}
         </p>
       )}
       {parts !== null && (

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { listDocuments } from '../api/endpoints'
 import type { DocumentSummary } from '../api/types'
-import { describeError } from '../errors/describeError'
 
 /** Список документів: завантаження, помилка (з повтором) і локальні оновлення після дій. */
 export function useDocuments() {
   // null означає «ще завантажується»
   const [documents, setDocuments] = useState<DocumentSummary[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // Помилку тримаємо сирою (в обгортці, бо cause може бути будь-чим): текст підбирається при показі
+  const [error, setError] = useState<{ cause: unknown } | null>(null)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -19,7 +19,7 @@ export function useDocuments() {
         setError(null)
       })
       .catch((failure: unknown) => {
-        if (!cancelled) setError(describeError(failure))
+        if (!cancelled) setError({ cause: failure })
       })
     return () => {
       cancelled = true

@@ -10,11 +10,14 @@ import { setUnauthorizedHandler } from './client'
  */
 export interface AccessState {
   readonly locked: boolean
-  /** Чому повернули на екран коду (код не підійшов чи застарів). null: просто потрібен код. */
-  readonly notice: string | null
+  /**
+   * Чому повернули на екран коду (код не підійшов чи застарів). null: просто потрібен код.
+   * Це ключ, а не текст: текст береться з повідомлень поточної мови там, де його показують.
+   */
+  readonly notice: typeof CODE_REJECTED | null
 }
 
-export const CODE_REJECTED = 'Код доступу не підійшов або більше не діє. Введіть його ще раз.'
+export const CODE_REJECTED = 'code_rejected'
 
 let state: AccessState = { locked: false, notice: null }
 const listeners = new Set<() => void>()

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react'
 import { streamAsk } from '../api/ask'
 import { ApiError } from '../api/client'
 import { askReducer, initialAskState } from '../ask/reducer'
-import { toErrorView } from '../errors/describeError'
+import { retryAfterOf } from '../errors/describeError'
 import { useCountdown } from './useCountdown'
 
 /** Запит до /ask: тримає стан у редʼюсері, а читання потоку і скасування бере на себе. */
@@ -27,9 +27,9 @@ export function useAsk() {
     } catch (error) {
       if (mine.signal.aborted) return
       if (error instanceof ApiError && error.status !== 0) {
-        const view = toErrorView(error)
-        dispatch({ type: 'http_error', message: view.message, retryAfter: view.retryAfter })
-        if (view.retryAfter !== null) startCountdown(view.retryAfter)
+        const retryAfter = retryAfterOf(error)
+        dispatch({ type: 'http_error', error, retryAfter })
+        if (retryAfter !== null) startCountdown(retryAfter)
       } else {
         dispatch({ type: 'connection_lost' })
       }

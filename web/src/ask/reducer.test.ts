@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ApiError } from '../api/client'
 import type { AnswerData, AskEvent } from '../api/types'
 import { askReducer, initialAskState, type AskAction, type AskState } from './reducer'
 
@@ -17,6 +18,10 @@ const SEARCH: AskEvent = { type: 'search', step: 1, query: 'довжина', doc
 function run(...actions: AskAction[]): AskState {
   return actions.reduce(askReducer, initialAskState)
 }
+
+// Помилки зберігаються сирими: текст підбирається при показі, тож зміна мови його не залишає старим
+const tooMany = new ApiError(429, null, 42, 'rate_limited')
+const gone = new ApiError(404)
 
 const start: AskAction = { type: 'start', question: 'Яка довжина?' }
 const event = (e: AskEvent): AskAction => ({ type: 'event', event: e })
@@ -96,21 +101,21 @@ describe('askReducer: стани з вимог', () => {
   })
 
   it('429 до початку потоку несе, скільки чекати', () => {
-    const state = run(start, { type: 'http_error', message: 'Забагато запитів.', retryAfter: 42 })
+    const state = run(start, { type: 'http_error', error: tooMany, retryAfter: 42 })
     expect(state).toEqual({
       phase: 'rejected',
       question: 'Яка довжина?',
-      message: 'Забагато запитів.',
+      error: tooMany,
       retryAfter: 42,
     })
   })
 
   it('помилка до початку потоку дає rejected із текстом', () => {
-    expect(run(start, { type: 'http_error', message: 'Такого документа вже немає.', retryAfter: null }),
+    expect(run(start, { type: 'http_error', error: gone, retryAfter: null }),
     ).toEqual({
       phase: 'rejected',
       question: 'Яка довжина?',
-      message: 'Такого документа вже немає.',
+      error: gone,
       retryAfter: null,
     })
   })
@@ -131,7 +136,7 @@ describe('askReducer: запізнілі дії', () => {
 
   it('http_error не зачіпає стан, що вже не running', () => {
     const finished = run(start, event({ type: 'answer', answer: ANSWER }))
-    expect(askReducer(finished, { type: 'http_error', message: 'm', retryAfter: null })).toBe(finished)
+    expect(askReducer(finished, { type: 'http_error', error: gone, retryAfter: null })).toBe(finished)
   })
 
   it('новий start після відповіді починає з чистого ходу', () => {

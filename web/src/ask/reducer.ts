@@ -21,15 +21,18 @@ export type AskState =
   | ({ phase: 'finished'; answer: AnswerData } & Run)
   | ({ phase: 'failed'; code: string; message: string } & Run)
   | ({ phase: 'disconnected' } & Run)
-  | { phase: 'rejected'; question: string; message: string; retryAfter: number | null }
+  | { phase: 'rejected'; question: string; error: unknown; retryAfter: number | null }
 
 export type AskAction =
   | { type: 'start'; question: string }
   | { type: 'event'; event: AskEvent }
   /** Потік закрився без відповіді, або не вдалося з'єднатись. */
   | { type: 'connection_lost' }
-  /** Сервер відповів помилкою до початку потоку. retryAfter: скільки чекати (429). */
-  | { type: 'http_error'; message: string; retryAfter: number | null }
+  /**
+   * Сервер відповів помилкою до початку потоку. retryAfter: скільки чекати (429). Помилку
+   * зберігаємо сирою: текст підбирається при показі, тож зміна мови його не залишає старим.
+   */
+  | { type: 'http_error'; error: unknown; retryAfter: number | null }
   | { type: 'reset' }
 
 export const initialAskState: AskState = { phase: 'idle' }
@@ -58,7 +61,7 @@ export function askReducer(state: AskState, action: AskAction): AskState {
         ? {
             phase: 'rejected',
             question: state.question,
-            message: action.message,
+            error: action.error,
             retryAfter: action.retryAfter,
           }
         : state

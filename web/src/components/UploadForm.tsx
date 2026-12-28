@@ -1,8 +1,9 @@
 import { useState, type ChangeEvent, type SubmitEvent } from 'react'
 import { createDocument } from '../api/endpoints'
 import type { DocumentSummary } from '../api/types'
-import { toErrorView, type ErrorView } from '../errors/describeError'
+import { retryAfterOf, toErrorView } from '../errors/describeError'
 import { useCountdown } from '../hooks/useCountdown'
+import { useMessages } from '../i18n/lang'
 import { WaitNotice } from './WaitNotice'
 
 interface Props {
@@ -15,10 +16,12 @@ function titleFromFile(name: string): string {
 }
 
 export function UploadForm({ onCreated }: Props) {
+  const m = useMessages()
   const [title, setTitle] = useState('')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<ErrorView | null>(null)
+  // Помилка сира: текст (і мова) підбираються при показі
+  const [failure, setFailure] = useState<{ cause: unknown } | null>(null)
   const countdown = useCountdown()
 
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
@@ -31,16 +34,16 @@ export function UploadForm({ onCreated }: Props) {
 
   async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    setError(null)
+    setFailure(null)
     setBusy(true)
     try {
       onCreated(await createDocument(title, text))
       setTitle('')
       setText('')
-    } catch (failure) {
-      const view = toErrorView(failure)
-      setError(view)
-      if (view.retryAfter !== null) countdown.start(view.retryAfter) // 429: скільки чекати
+    } catch (cause) {
+      setFailure({ cause })
+      const retryAfter = retryAfterOf(cause)
+      if (retryAfter !== null) countdown.start(retryAfter) // 429: скільки чекати
     } finally {
       setBusy(false)
     }
@@ -48,9 +51,9 @@ export function UploadForm({ onCreated }: Props) {
 
   return (
     <form className="upload" onSubmit={onSubmit}>
-      <h2>Додати документ</h2>
+      <h2>{m.addDocument}</h2>
       <div className="field">
-        <label htmlFor="doc-title">Назва</label>
+        <label htmlFor="doc-title">{m.titleField}</label>
         <input
           id="doc-title"
           value={title}
@@ -61,7 +64,7 @@ export function UploadForm({ onCreated }: Props) {
         />
       </div>
       <div className="field">
-        <label htmlFor="doc-text">Текст</label>
+        <label htmlFor="doc-text">{m.textField}</label>
         <textarea
           id="doc-text"
           value={text}
@@ -71,25 +74,28 @@ export function UploadForm({ onCreated }: Props) {
           required
         />
         <label className="file-pick">
-          Або виберіть файл .txt чи .md
+          {m.pickFile}
           <input type="file" accept=".txt,.md,text/plain,text/markdown" onChange={onFile} disabled={busy} />
         </label>
       </div>
-      {error !== null &&
-        (error.retryAfter !== null ? (
-          <WaitNotice message={error.message} remaining={countdown.remaining} />
-        ) : (
-          <p className="banner" role="alert">
-            {error.message}
-          </p>
-        ))}
+      {failure !== null &&
+        (() => {
+          const view = toErrorView(failure.cause, m)
+          return view.retryAfter !== null ? (
+            <WaitNotice message={view.message} remaining={countdown.remaining} />
+          ) : (
+            <p className="banner" role="alert">
+              {view.message}
+            </p>
+          )
+        })()}
       <button
         type="submit"
         disabled={busy || countdown.remaining > 0 || title.trim() === '' || text.trim() === ''}
       >
-        {busy ? 'Обробляю текст…' : 'Додати документ'}
+        {busy ? m.processing : m.addDocument}
       </button>
-      {busy && <p className="muted small">Ділю на фрагменти й рахую вектори: це кілька секунд.</p>}
+      {busy && <p className="muted small">{m.processingHint}</p>}
     </form>
   )
 }
